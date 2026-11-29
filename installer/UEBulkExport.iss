@@ -12,7 +12,7 @@
 #define AppMutexName "UEBulkExport.Running"
 
 #ifndef AppVersion
-  #define AppVersion "2.1.0"
+  #define AppVersion "3.0.0"
 #endif
 
 #ifndef SourceDir

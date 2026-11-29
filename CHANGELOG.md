@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-11-29
+
 ### Added
 
 - Inspect cooked Blueprint class metadata and Kismet bytecode from the desktop and CLI.
@@ -27,6 +29,22 @@ All notable changes to this project are documented here. The format follows
   new UE 5.8 Blueprint recovery project.
 - Import readable additional StaticMesh LODs, supported simple collision shapes and shared
   material and texture dependencies into the recovered project. Report partial transfers.
+- Export decoded audio to MP3 or OGG from the desktop, the CLI and Blueprint recovery.
+  Streamed and inline RADA can use RAD's decoder. Encrypted CRI HCA can use a supplied key file.
+- Restore supported skeletal meshes with a shared Skeleton and import supported AnimSequence
+  tracks into the recovered UE 5.8 project.
+- Show Kismet VM offsets and decoded expressions in a readable pseudocode listing.
+- Recreate supported user-defined structures with their field types and class defaults, including
+  Blueprint functions that update an integer field, write the instance property and return it.
+- Export Lua, JavaScript, TypeScript, AngelScript, Python and source maps stored as container
+  entries, preserving their paths and original bytes.
+
+### Changed
+
+- Scan all selected packages by default, preserving Blueprint mount paths and source directories.
+- Resume interrupted Blueprint dumps from saved checkpoints.
+- Guide desktop recovery through source selection, coverage and recovery, with links to the
+  recovered project and reports.
 
 ## [2.2.0] - 2026-11-22
 
@@ -331,10 +349,11 @@ First release.
 - A UE4SS mod under `tools/` that dumps a `.usmap` on a timer, for keyboards without a numeric
   keypad.
 
-[Unreleased]: https://github.com/tavridabless/UEBulkExport/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/tavridabless/UEBulkExport/compare/v3.0.0...HEAD
 [1.0.0]: https://github.com/tavridabless/UEBulkExport/releases/tag/v1.0.0
 [1.1.0]: https://github.com/tavridabless/UEBulkExport/compare/v1.0.0...v1.1.0
 [1.2.0]: https://github.com/tavridabless/UEBulkExport/compare/v1.1.0...v1.2.0
 [2.0.0]: https://github.com/tavridabless/UEBulkExport/compare/v1.2.0...v2.0.0
 [2.1.0]: https://github.com/tavridabless/UEBulkExport/compare/v2.0.0...v2.1.0
 [2.2.0]: https://github.com/tavridabless/UEBulkExport/compare/v2.1.0...v2.2.0
+[3.0.0]: https://github.com/tavridabless/UEBulkExport/compare/v2.2.0...v3.0.0
