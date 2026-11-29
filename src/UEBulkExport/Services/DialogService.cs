@@ -34,6 +34,10 @@ public static class DialogService
         PickFileAsync("Dialog.PickUsmap", startPath,
             new FilePickerFileType(L["Dialog.Filter.Usmap"]) { Patterns = ["*.usmap"] });
 
+    public static Task<string?> PickCriHcaKeyAsync(string? startPath = null) =>
+        PickFileAsync("Tools.CriHcaKey", startPath,
+            new FilePickerFileType(L["Tools.CriHcaKey"]) { Patterns = ["*.hcakey", "*.txt", "*.key", "*.bin"] });
+
     public static Task<string?> PickUnrealProjectAsync(string? startPath = null) =>
         PickFileAsync("Dialog.PickProject", startPath,
             new FilePickerFileType(L["Dialog.Filter.Projects"]) { Patterns = ["*.uproject"] });

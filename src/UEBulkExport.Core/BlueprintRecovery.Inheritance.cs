@@ -86,6 +86,15 @@ internal sealed partial class BlueprintRecoveryScan
             {
                 case bool value: inherited.Add(new BlueprintRecoveryInheritedDefault(Clip(name), "bool", value)); break;
                 case int value: inherited.Add(new BlueprintRecoveryInheritedDefault(Clip(name), "int", value)); break;
+                case long value: inherited.Add(new BlueprintRecoveryInheritedDefault(Clip(name), "int64", value)); break;
+                case float value when float.IsFinite(value):
+                    inherited.Add(new BlueprintRecoveryInheritedDefault(Clip(name), "float", value)); break;
+                case double value when double.IsFinite(value):
+                    inherited.Add(new BlueprintRecoveryInheritedDefault(Clip(name), "double", value)); break;
+                case string value when IsScalar(value):
+                    inherited.Add(new BlueprintRecoveryInheritedDefault(Clip(name), "string", value)); break;
+                case FName value when IsScalar(value.Text):
+                    inherited.Add(new BlueprintRecoveryInheritedDefault(Clip(name), "name", value.Text)); break;
             }
         }
         return inherited;

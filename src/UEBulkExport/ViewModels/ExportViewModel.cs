@@ -134,6 +134,7 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _skipAssets;
     [ObservableProperty] private bool _skipRawMisc;
     [ObservableProperty] private bool _skipAudioConvert;
+    [ObservableProperty] private bool _dumpFailedAudioRaw;
     [ObservableProperty] private bool _allMips;
     [ObservableProperty] private bool _skipMorphs;
     [ObservableProperty] private bool _overwrite;
@@ -142,6 +143,7 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
     [ObservableProperty] private EnumOption<EMeshFormat> _meshFormat;
     [ObservableProperty] private EnumOption<EMeshFormat> _animFormat;
     [ObservableProperty] private EnumOption<ETextureFormat> _textureFormat;
+    [ObservableProperty] private EnumOption<AudioFormat> _selectedAudioFormat;
     [ObservableProperty] private EnumOption<EMeshQuality> _meshQuality;
     [ObservableProperty] private EnumOption<ENaniteMeshFormat> _naniteFormat;
     [ObservableProperty] private EnumOption<ESocketFormat> _socketFormat;
@@ -168,6 +170,13 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
         new(ETextureFormat.Tga, "TGA"),
         new(ETextureFormat.Jpeg, "JPEG"),
         new(ETextureFormat.Webp, "WebP")
+    ];
+
+    public IReadOnlyList<EnumOption<AudioFormat>> AudioFormats { get; } =
+    [
+        new(AudioFormat.Wav, L["Opt.AudioFormat.Wav"]),
+        new(AudioFormat.Ogg, "OGG"),
+        new(AudioFormat.Mp3, "MP3")
     ];
 
     public IReadOnlyList<EnumOption<EMeshQuality>> MeshQualities { get; } =
@@ -206,6 +215,9 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _oodlePath = "";
     [ObservableProperty] private string _zlibPath = "";
     [ObservableProperty] private string _vgmStreamPath = "";
+    [ObservableProperty] private string _fFmpegPath = "";
+    [ObservableProperty] private string _criHcaKeyPath = "";
+    [ObservableProperty] private string _radAudioDecoderPath = "";
 
     // ---------------------------------------------------------------- run state
 
@@ -303,6 +315,7 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
         _meshFormat = MeshFormats[0];
         _animFormat = AnimFormats[0];
         _textureFormat = TextureFormats[0];
+        _selectedAudioFormat = AudioFormats[0];
         _meshQuality = MeshQualities[0];
         _naniteFormat = NaniteFormats[0];
         _socketFormat = SocketFormats[0];
@@ -334,6 +347,7 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
         OodlePath = _settings.OodlePath;
         ZlibPath = _settings.ZlibPath;
         VgmStreamPath = _settings.VgmStreamPath;
+        FFmpegPath = _settings.FFmpegPath;
 
         Recent.Clear();
         foreach (var r in _settings.Recent) Recent.Add(r);
@@ -414,14 +428,15 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
     private static readonly HashSet<string> OptionProperties =
     [
         nameof(Threads), nameof(IncludeRegex), nameof(ExcludeRegex), nameof(SkipWorlds), nameof(ExportMaterials),
-        nameof(RawPackages), nameof(SkipJson), nameof(SkipAssets), nameof(SkipRawMisc), nameof(SkipAudioConvert),
+        nameof(RawPackages), nameof(SkipJson), nameof(SkipAssets), nameof(SkipRawMisc), nameof(SkipAudioConvert), nameof(DumpFailedAudioRaw),
         nameof(AllMips), nameof(SkipMorphs), nameof(Overwrite), nameof(Verbose), nameof(MeshFormat),
         nameof(AnimFormat), nameof(TextureFormat), nameof(MeshQuality), nameof(NaniteFormat), nameof(SocketFormat),
-        nameof(Platform), nameof(MaxInFlightMiB)
+        nameof(Platform), nameof(MaxInFlightMiB), nameof(SelectedAudioFormat)
     ];
 
     private static readonly HashSet<string> ToolProperties =
-        [nameof(RetocPath), nameof(OodlePath), nameof(ZlibPath), nameof(VgmStreamPath)];
+        [nameof(RetocPath), nameof(OodlePath), nameof(ZlibPath), nameof(VgmStreamPath), nameof(FFmpegPath),
+            nameof(CriHcaKeyPath), nameof(RadAudioDecoderPath)];
 
     /// <summary>Changes that only report on the form and never alter the command it describes.</summary>
     private static readonly HashSet<string> PresentationProperties =
@@ -847,11 +862,11 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
             Threads != Math.Max(1, _settings.DefaultThreads),
             MaxInFlightMiB != 256,
             !string.IsNullOrWhiteSpace(IncludeRegex), !string.IsNullOrWhiteSpace(ExcludeRegex),
-            SkipWorlds, ExportMaterials, RawPackages, SkipJson, SkipAssets, SkipRawMisc, SkipAudioConvert,
+            SkipWorlds, ExportMaterials, RawPackages, SkipJson, SkipAssets, SkipRawMisc, SkipAudioConvert, DumpFailedAudioRaw,
             AllMips, SkipMorphs, Overwrite, Verbose,
             MeshFormat != MeshFormats[0], AnimFormat != AnimFormats[0], TextureFormat != TextureFormats[0],
             MeshQuality != MeshQualities[0], NaniteFormat != NaniteFormats[0], SocketFormat != SocketFormats[0],
-            Platform != Platforms[0]
+            Platform != Platforms[0], SelectedAudioFormat != AudioFormats[0]
         }.Count(changed => changed);
 
     public string OptionsSummary => ChangedOptionCount is var n and > 0
@@ -861,7 +876,8 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
     public bool OptionsChanged => ChangedOptionCount > 0;
 
     public string ToolsSummary =>
-        new[] { RetocPath, OodlePath, ZlibPath, VgmStreamPath }.Count(p => !string.IsNullOrWhiteSpace(p)) is var n and > 0
+        new[] { RetocPath, OodlePath, ZlibPath, VgmStreamPath, FFmpegPath, CriHcaKeyPath, RadAudioDecoderPath }
+            .Count(p => !string.IsNullOrWhiteSpace(p)) is var n and > 0
             ? L.Format("Export.Tools.Custom", n)
             : L["Export.Tools.Automatic"];
 
@@ -952,6 +968,8 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
         WriteAssets = !SkipAssets,
         WriteRawMisc = !SkipRawMisc,
         ConvertAudio = !SkipAudioConvert,
+        AudioFormat = SelectedAudioFormat.Value,
+        DumpFailedAudioRaw = DumpFailedAudioRaw,
         ExportAllTextureMips = AllMips,
         ExportMorphTargets = !SkipMorphs,
         Resume = !Overwrite,
@@ -966,7 +984,10 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
         RetocPath = NullIfEmpty(RetocPath) ?? NullIfEmpty(_settings.RetocPath),
         OodlePath = NullIfEmpty(OodlePath) ?? NullIfEmpty(_settings.OodlePath),
         ZlibPath = NullIfEmpty(ZlibPath) ?? NullIfEmpty(_settings.ZlibPath),
-        VgmStreamPath = NullIfEmpty(VgmStreamPath) ?? NullIfEmpty(_settings.VgmStreamPath)
+        VgmStreamPath = NullIfEmpty(VgmStreamPath) ?? NullIfEmpty(_settings.VgmStreamPath),
+        FFmpegPath = NullIfEmpty(FFmpegPath) ?? NullIfEmpty(_settings.FFmpegPath),
+        CriHcaKeyPath = NullIfEmpty(CriHcaKeyPath),
+        RadAudioDecoderPath = NullIfEmpty(RadAudioDecoderPath)
     };
 
     private static string? NullIfEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
@@ -1053,6 +1074,16 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
 
     [RelayCommand]
     private async Task BrowseVgmStream() => VgmStreamPath = await DialogService.PickExecutableAsync(VgmStreamPath) ?? VgmStreamPath;
+
+    [RelayCommand]
+    private async Task BrowseFFmpeg() => FFmpegPath = await DialogService.PickExecutableAsync(FFmpegPath) ?? FFmpegPath;
+
+    [RelayCommand]
+    private async Task BrowseCriHcaKey() => CriHcaKeyPath = await DialogService.PickCriHcaKeyAsync(CriHcaKeyPath) ?? CriHcaKeyPath;
+
+    [RelayCommand]
+    private async Task BrowseRadAudioDecoder() =>
+        RadAudioDecoderPath = await DialogService.PickExecutableAsync(RadAudioDecoderPath) ?? RadAudioDecoderPath;
 
     [RelayCommand]
     private async Task CopyCommand()

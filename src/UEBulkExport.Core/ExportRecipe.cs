@@ -37,6 +37,8 @@ public sealed class ExportRecipe
     public bool WriteRawPackages { get; init; }
     public bool ExportMaterials { get; init; }
     public bool ConvertAudio { get; init; } = true;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public AudioFormat AudioFormat { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool DumpFailedAudioRaw { get; init; }
     public bool ExportWorlds { get; init; } = true;
     public bool Resume { get; init; } = true;
     public bool Verbose { get; init; }
@@ -68,6 +70,8 @@ public sealed class ExportRecipe
             WriteRawPackages = options.WriteRawPackages,
             ExportMaterials = options.ExportMaterials,
             ConvertAudio = options.ConvertAudio,
+            AudioFormat = options.AudioFormat,
+            DumpFailedAudioRaw = options.DumpFailedAudioRaw,
             ExportWorlds = options.ExportWorlds,
             Resume = options.Resume,
             Verbose = options.Verbose,
@@ -149,6 +153,8 @@ public sealed class ExportRecipe
             WriteRawPackages = WriteRawPackages,
             ExportMaterials = ExportMaterials,
             ConvertAudio = ConvertAudio,
+            AudioFormat = AudioFormat,
+            DumpFailedAudioRaw = DumpFailedAudioRaw,
             ExportWorlds = ExportWorlds,
             Resume = Resume,
             Verbose = Verbose,
@@ -172,7 +178,7 @@ public sealed class ExportRecipe
             throw new UserFacingException("The export recipe has invalid worker or byte-budget settings.");
         if (!Enum.IsDefined(Mode) || !Enum.IsDefined(Game) || !Enum.IsDefined(Platform) ||
             !Enum.IsDefined(TextureFormat) || !Enum.IsDefined(NaniteMeshFormat) ||
-            !Enum.IsDefined(MeshQuality) || !Enum.IsDefined(SocketFormat) ||
+            !Enum.IsDefined(MeshQuality) || !Enum.IsDefined(SocketFormat) || !Enum.IsDefined(AudioFormat) ||
             MeshFormat is not (EMeshFormat.Gltf2 or EMeshFormat.ActorX or EMeshFormat.UEFormat or EMeshFormat.USD) ||
             AnimFormatOverride is not (null or EMeshFormat.ActorX or EMeshFormat.UEFormat or EMeshFormat.USD))
             throw new UserFacingException("The export recipe has an unsupported mode, engine or format.");

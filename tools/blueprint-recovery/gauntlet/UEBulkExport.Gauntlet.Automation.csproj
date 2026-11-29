@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>UEBulkExport.Gauntlet.Automation</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AutomationBin>$(UEBULKEXPORT_GAUNTLET_ENGINE)/Binaries/DotNET/AutomationTool</AutomationBin>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Gauntlet.Automation" HintPath="$(AutomationBin)/AutomationScripts/Gauntlet/net10.0/Gauntlet.Automation.dll" Private="false" />
+    <Reference Include="AutomationUtils.Automation" HintPath="$(AutomationBin)/AutomationUtils/net10.0/AutomationUtils.Automation.dll" Private="false" />
+    <Reference Include="EpicGames.Core" HintPath="$(AutomationBin)/EpicGames.Core.dll" Private="false" />
+    <Reference Include="UnrealBuildTool" HintPath="$(AutomationBin)/UnrealBuildTool.dll" Private="false" />
+    <Reference Include="Microsoft.Extensions.Logging.Abstractions" HintPath="$(AutomationBin)/Microsoft.Extensions.Logging.Abstractions.dll" Private="false" />
+  </ItemGroup>
+</Project>

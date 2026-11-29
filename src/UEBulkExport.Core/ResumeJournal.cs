@@ -224,6 +224,16 @@ internal sealed class ResumeJournal : IDisposable
         if (options.Mode is ExportMode.Full or ExportMode.Json && options.WriteRawPackages && !options.WriteRawMisc)
             lines.Add("rawPayloads=1");
 
+        if (options.Mode == ExportMode.Full && options.WriteAssets && options.ConvertAudio && options.AudioFormat != AudioFormat.Wav)
+        {
+            lines.Add($"audioFormat={options.AudioFormat}");
+            lines.Add($"audioPipeline=3|failedRaw={options.DumpFailedAudioRaw}");
+            if (options.CriHcaKeyPath is { } key) lines.Add($"criHcaKey={CriHcaKeyFile.Fingerprint(key)}");
+            lines.AddRange(AudioInputs.Fingerprints(options.PaksDirectory, options.OutputDirectory)
+                .Select(fingerprint => $"looseAudio={fingerprint}"));
+        }
+        if (options.AudioOnly) lines.Add("audioOnly=1");
+
         foreach (var path in ContainerFiles(options.PaksDirectory))
         {
             var info = new FileInfo(path);

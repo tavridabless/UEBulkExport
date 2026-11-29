@@ -18,6 +18,7 @@
 
     <Border Grid.Row="1" Classes="Card" Padding="14,12" IsEnabled="{Binding CanEdit}">
       <StackPanel Spacing="8">
+        <TextBlock Classes="CardTitle" Text="{loc:Tr Blueprint.Step.Source}" />
         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
           <TextBox Text="{Binding PaksPath}" Watermark="{loc:Tr Blueprint.Source}"
                    AutomationProperties.Name="{loc:Tr Blueprint.Source}" AutomationProperties.AutomationId="BlueprintSource" />
@@ -56,7 +57,11 @@
 
     <StackPanel Grid.Row="2" Spacing="6">
       <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
-        <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center" TextWrapping="Wrap" />
+        <StackPanel VerticalAlignment="Center" Spacing="2">
+          <TextBlock Classes="CardTitle" Text="{loc:Tr Blueprint.Step.Coverage}" />
+          <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" IsVisible="{Binding HasReport}" />
+          <TextBlock Text="{Binding ReconstructionCoverage}" TextWrapping="Wrap" IsVisible="{Binding HasReport}" />
+        </StackPanel>
         <Button Grid.Column="1" Content="{loc:Tr Blueprint.Output.Save}" Command="{Binding SaveReportCommand}"
                 AutomationProperties.AutomationId="SaveBlueprintReport" IsVisible="{Binding HasReport}" />
         <Button Grid.Column="2" Content="{loc:Tr Common.Cancel}" Command="{Binding CancelCommand}"
@@ -64,28 +69,54 @@
         <Button Grid.Column="3" Content="{loc:Tr Blueprint.Run}" Classes="Primary" Command="{Binding AnalyzeCommand}"
                 AutomationProperties.AutomationId="AnalyzeBlueprint" />
       </Grid>
+      <TextBlock Classes="Warning" Text="{Binding CoverageWarning}"
+                 IsVisible="{Binding HasCoverageWarning}" Margin="0" />
+      <WrapPanel Orientation="Horizontal">
+        <TextBlock Classes="CardTitle" Text="{loc:Tr Blueprint.Step.Recovery}"
+                   VerticalAlignment="Center" Margin="0,0,12,4" />
+        <TextBlock Text="{loc:Tr Blueprint.ProjectRecovery.Audio}" VerticalAlignment="Center" Margin="0,0,6,4" />
+        <ComboBox ItemsSource="{Binding RecoveryAudioFormats}" SelectedItem="{Binding RecoveryAudioFormat}"
+                  IsEnabled="{Binding CanEdit}" MinWidth="95" Margin="0,0,10,4"
+                  ToolTip.Tip="{loc:Tr Blueprint.ProjectRecovery.Audio.Hint}"
+                  AutomationProperties.Name="{loc:Tr Blueprint.ProjectRecovery.Audio}" />
+        <Button Content="{loc:Tr Blueprint.ProjectRecovery.Run}" Classes="Primary" Command="{Binding RecoverProjectCommand}"
+                AutomationProperties.AutomationId="RecoverBlueprintProject"
+                ToolTip.Tip="{loc:Tr Blueprint.ProjectRecovery.Hint}" Margin="0,0,8,4" />
+        <Button Content="{loc:Tr Blueprint.ProjectRecovery.Resume}" Command="{Binding ResumeProjectCommand}"
+                AutomationProperties.AutomationId="ResumeBlueprintProject"
+                ToolTip.Tip="{loc:Tr Blueprint.ProjectRecovery.Resume.Hint}" Margin="0,0,0,4" />
+      </WrapPanel>
+      <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" />
+      <WrapPanel Orientation="Horizontal" IsVisible="{Binding HasRecoveryResult}">
+        <Button Content="{loc:Tr Blueprint.ProjectRecovery.OpenProject}" Command="{Binding OpenRecoveredProjectCommand}"
+                IsVisible="{Binding HasRecoveredProject}" Margin="0,0,8,4" />
+        <Button Content="{loc:Tr Blueprint.ProjectRecovery.OpenCoverage}" Command="{Binding OpenRecoveryCoverageCommand}"
+                Margin="0,0,8,4" />
+        <Button Content="{loc:Tr Blueprint.ProjectRecovery.OpenAudioErrors}" Command="{Binding OpenRecoveryAudioErrorsCommand}"
+                IsVisible="{Binding HasRecoveryAudioErrors}" Margin="0,0,8,4" />
+        <Button Content="{loc:Tr Blueprint.ProjectRecovery.OpenFolder}" Command="{Binding OpenRecoveryFolderCommand}"
+                Margin="0,0,0,4" />
+      </WrapPanel>
       <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}"
                    AutomationProperties.Name="{Binding StatusText}" />
       <TextBlock Classes="Error" Text="{Binding Error}" IsVisible="{Binding HasError}" />
     </StackPanel>
 
     <Border Grid.Row="3" Classes="Card" Padding="12" IsVisible="{Binding HasReport}">
-      <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8">
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-          <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" VerticalAlignment="Center" />
-          <Button Grid.Column="1" Content="{loc:Tr Blueprint.Reconstruction.Save}" IsVisible="{Binding HasClasses}"
-                  Command="{Binding SaveReconstructionCommand}" ToolTip.Tip="{loc:Tr Blueprint.Reconstruction.Hint}"
-                  AutomationProperties.AutomationId="SaveBlueprintReconstruction" />
-        </Grid>
-        <TextBlock Grid.Row="1" Classes="Warning" Text="{Binding CoverageWarning}"
-                   IsVisible="{Binding HasCoverageWarning}" Margin="0" />
-        <Grid Grid.Row="2" ColumnDefinitions="210,*" ColumnSpacing="12">
+      <Grid RowDefinitions="Auto,*" RowSpacing="8">
+        <Button HorizontalAlignment="Right" Content="{loc:Tr Blueprint.Reconstruction.Save}" IsVisible="{Binding HasClasses}"
+                Command="{Binding SaveReconstructionCommand}" ToolTip.Tip="{loc:Tr Blueprint.Reconstruction.Hint}"
+                AutomationProperties.AutomationId="SaveBlueprintReconstruction" />
+        <Grid Grid.Row="1" ColumnDefinitions="250,*" ColumnSpacing="12">
           <Grid RowDefinitions="Auto,Auto,*" RowSpacing="6">
             <ComboBox ItemsSource="{Binding Classes}" SelectedItem="{Binding SelectedClass}" MaxDropDownHeight="325"
                       AutomationProperties.Name="{loc:Tr Blueprint.Class}" IsVisible="{Binding HasClasses}">
               <ComboBox.ItemTemplate>
                 <DataTemplate x:DataType="vm:BlueprintClassRow">
-                  <TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding Path}" TextTrimming="CharacterEllipsis" />
+                  <StackPanel ToolTip.Tip="{Binding Path}">
+                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding PackagePath}" Classes="Hint" Margin="0" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
                 </DataTemplate>
               </ComboBox.ItemTemplate>
             </ComboBox>
@@ -172,9 +203,6 @@
                             AutomationProperties.AutomationId="SaveBlueprintPlans" Margin="0,0,0,4">
                       <Button.Flyout>
                         <MenuFlyout>
-                          <MenuItem Header="{loc:Tr Blueprint.ProjectRecovery.Run}" Command="{Binding RecoverProjectCommand}"
-                                    AutomationProperties.AutomationId="RecoverBlueprintProject"
-                                    ToolTip.Tip="{loc:Tr Blueprint.ProjectRecovery.Hint}" />
                           <MenuItem Header="{loc:Tr Blueprint.Dependencies.Save}" Command="{Binding SaveLinkedReconstructionCommand}"
                                     AutomationProperties.AutomationId="SaveLinkedBlueprintPlan"
                                     ToolTip.Tip="{loc:Tr Blueprint.Dependencies.Save.Hint}" />

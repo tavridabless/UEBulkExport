@@ -7,9 +7,7 @@ using CUE4Parse.MappingsProvider.Usmap;
 using CUE4Parse.UE4.Assets.Exports;
 using CUE4Parse.UE4.Assets.Exports.Animation;
 using CUE4Parse.UE4.Assets.Exports.Material;
-using CUE4Parse.UE4.Assets.Exports.Sound;
 using CUE4Parse.UE4.Assets.Exports.Texture;
-using CUE4Parse.UE4.Assets.Exports.Wwise;
 using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Objects.Engine;
 using CUE4Parse.UE4.Objects.Engine.Animation;
@@ -17,7 +15,6 @@ using CUE4Parse.UE4.Versions;
 using CUE4Parse_Conversion;
 using CUE4Parse_Conversion.Exporters;
 using CUE4Parse_Conversion.Options;
-using CUE4Parse_Conversion.Sounds;
 
 namespace UEBulkExport;
 
@@ -30,6 +27,8 @@ public sealed partial class BulkExporter : IDisposable
     private readonly ExportOptions _animExportOptions;
     private readonly ExportOptions _worldExportOptions;
     private readonly DefaultFileProvider _provider;
+    private readonly bool _ownsProvider;
+    private readonly Lazy<Audio> _audio;
     private readonly ConcurrentBag<ExportError> _errors = [];
     private ResumeJournal? _journal;
     private string? _stagingRun;
@@ -51,14 +50,18 @@ public sealed partial class BulkExporter : IDisposable
     /// <summary>The entries the provider can read, keyed by container path. Valid after <see cref="Mount"/>.</summary>
     public IEnumerable<GameFile> AllFiles => _provider.Files.Values;
 
-    public BulkExporter(Options options)
+    public BulkExporter(Options options) : this(options, null) { }
+
+    private BulkExporter(Options options, DefaultFileProvider? mountedProvider)
     {
         _options = options;
+        _audio = new Lazy<Audio>(() => new Audio(options));
         _exportOptions = options.ToExportOptions();
         _animExportOptions = options.ToAnimExportOptions();
         _worldExportOptions = options.ToWorldExportOptions();
 
-        _provider = new DefaultFileProvider(
+        _ownsProvider = mountedProvider is null;
+        _provider = mountedProvider ?? new DefaultFileProvider(
             options.PaksDirectory,
             SearchOption.AllDirectories,
             new VersionContainer(options.Game, options.Platform));
@@ -66,7 +69,9 @@ public sealed partial class BulkExporter : IDisposable
 
     // ------------------------------------------------------------------ mounting
 
-    public void Mount()
+    public void Mount() => Mount(allowEmpty: false);
+
+    private void Mount(bool allowEmpty)
     {
         _provider.Initialize();
         ContainerAesKeys.Submit(_provider, _options.AesKeys);
@@ -78,7 +83,7 @@ public sealed partial class BulkExporter : IDisposable
 
         Containers = CollectContainers();
 
-        if (_provider.Files.Count == 0)
+        if (!allowEmpty && _provider.Files.Count == 0)
             throw new UserFacingException(
                 $"No readable entries in {_options.PaksDirectory}.",
                 "If the containers are encrypted, supply the key with --aes 0x<64 hex chars>.");
@@ -162,18 +167,24 @@ public sealed partial class BulkExporter : IDisposable
     public IReadOnlyList<GameFile> SelectFiles(CancellationToken cancellationToken = default) =>
         SelectFiles(cancellationToken, allowEmpty: false);
 
-    private IReadOnlyList<GameFile> SelectFiles(CancellationToken cancellationToken, bool allowEmpty)
+    private IReadOnlyList<GameFile> SelectFiles(CancellationToken cancellationToken, bool allowEmpty,
+        Func<GameFile, bool>? predicate = null)
     {
         var include = Cli.CompileFilter(_options.IncludeRegex, "--include");
         var exclude = Cli.CompileFilter(_options.ExcludeRegex, "--exclude");
 
         cancellationToken.ThrowIfCancellationRequested();
-        var selected = _provider.Files.Values
+        IEnumerable<GameFile> candidates = _provider.Files.Values;
+        if (_options.Mode == ExportMode.Full && _options.WriteAssets && WantsPortableAudio)
+            candidates = candidates.Concat(AudioInputs.Discover(_options, cancellationToken))
+                .DistinctBy(AudioInputIdentity, StringComparer.OrdinalIgnoreCase);
+        var selected = candidates
             .DistinctBy(f => f.Path, StringComparer.OrdinalIgnoreCase)
             .Where(file =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                return (_options.SelectedPaths is null || _options.SelectedPaths.Contains(file.Path)) &&
+                return (predicate is null || predicate(file)) &&
+                       (_options.SelectedPaths is null || _options.SelectedPaths.Contains(file.Path)) &&
                        (include is null || Matches(include, file.Path, "--include")) &&
                        (exclude is null || !Matches(exclude, file.Path, "--exclude"));
             })
@@ -330,13 +341,19 @@ public sealed partial class BulkExporter : IDisposable
             Log.Raw($"  meshes as            {_options.MeshFormat}");
             Log.Raw($"  animations as        {_options.AnimFormat}");
             Log.Raw($"  textures as          {_options.TextureFormat}");
+            if (_options.WriteAssets && _options.ConvertAudio)
+                Log.Raw($"  audio as             {_options.AudioFormat}");
             Log.Raw($"  levels               {(_options.ExportWorlds ? "USD" : "skipped")}");
         }
     }
 
     // ------------------------------------------------------------------ driving
 
-    public async Task<ExportSummary> RunAsync(IReadOnlyList<GameFile> files, CancellationToken ct = default)
+    public Task<ExportSummary> RunAsync(IReadOnlyList<GameFile> files, CancellationToken ct = default) =>
+        RunAsync(files, ct, null);
+
+    private async Task<ExportSummary> RunAsync(IReadOnlyList<GameFile> files, CancellationToken ct,
+        Action<ExportSummary, string>? finalize)
     {
         if (_options.MaxInFlightBytes < 0)
             throw new UserFacingException("The raw source-byte budget cannot be negative.",
@@ -347,13 +364,17 @@ public sealed partial class BulkExporter : IDisposable
 
         List<GameFile> work;
         int preSkipped;
-        bool cancelled;
         Stopwatch clock;
+        ExportSummary summary;
 
         try
         {
             Directory.CreateDirectory(_options.OutputDirectory);
             OpenStagingRun();
+            if (WantsPortableAudio)
+                _selectedCriFiles = files.Where(file => file.Extension.Equals("awb", StringComparison.OrdinalIgnoreCase) ||
+                        file.Extension.Equals(".awb", StringComparison.OrdinalIgnoreCase))
+                    .Select(AudioInputIdentity).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var profile = ResumeJournal.CreateProfile(_options);
             var completed = ReadIndex(profile);
             _journal = new ResumeJournal(IndexPath, _options.OutputDirectory, profile, overwrite: !_options.Resume);
@@ -368,25 +389,25 @@ public sealed partial class BulkExporter : IDisposable
                 Log.Info($"raw source-byte budget: {_options.MaxInFlightBytes / 1048576.0:N1} MiB; oversized entries run alone (not a total RAM limit)");
 
             clock = Stopwatch.StartNew();
-            cancelled = await ProcessWorkAsync(work, clock, ct);
+            var cancelled = await ProcessWorkAsync(work, clock, ct);
             clock.Stop();
             WriteErrorReport();
+            summary = new ExportSummary(
+                clock.Elapsed, _processed, _exported, _written, _retocPackages,
+                _skipped + preSkipped, _unsupported, _failed, _failedObjects,
+                Path.GetFullPath(_options.OutputDirectory), cancelled)
+            {
+                RawInputBudget = _rawInputBudget?.Snapshot(),
+                FailedInputPaths = _errors.Select(error => error.InputPath).OfType<string>()
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ToArray()
+            };
+            finalize?.Invoke(summary, profile);
         }
         finally
         {
             CloseRun();
         }
-
-        var summary = new ExportSummary(
-            clock.Elapsed, _processed, _exported, _written, _retocPackages,
-            _skipped + preSkipped, _unsupported, _failed, _failedObjects,
-            Path.GetFullPath(_options.OutputDirectory), cancelled)
-        {
-            RawInputBudget = _rawInputBudget?.Snapshot(),
-            FailedInputPaths = _errors.Select(error => error.InputPath).OfType<string>()
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ToArray()
-        };
 
         ProgressChanged?.Invoke(Snapshot(work.Count, clock, "done"));
         PrintSummary(summary);
@@ -403,7 +424,7 @@ public sealed partial class BulkExporter : IDisposable
             var individualWork = _options.Mode == ExportMode.Legacy
                 ? work.Where(f => !(f.IsUePackage && f is FIoStoreEntry)).ToList()
                 : work;
-            var batchRawCheckpoints = _options.Mode == ExportMode.Raw && _options.Threads > 1;
+            var batchCheckpoints = (_options.Mode == ExportMode.Raw || _options.AudioOnly) && _options.Threads > 1;
 
             await Parallel.ForEachAsync(individualWork,
                 new ParallelOptions { MaxDegreeOfParallelism = _options.Threads, CancellationToken = ct },
@@ -419,7 +440,7 @@ public sealed partial class BulkExporter : IDisposable
                         {
                             // Journal flushes matter most when copying many small files. Keep
                             // other entries on the synchronous path without an extra queue hop.
-                            if (batchRawCheckpoints && file.Size is >= 0 and <= SmallRawEntryBytes)
+                            if (batchCheckpoints && file.Size is >= 0 and <= SmallRawEntryBytes)
                                 await journal.MarkDoneAsync(file.Path, result.Outputs ?? []);
                             else
                                 journal.MarkDone(file.Path, result.Outputs ?? []);
@@ -568,18 +589,29 @@ public sealed partial class BulkExporter : IDisposable
     internal static bool ShouldProcess(GameFile file, Options options, ISet<string> alreadyDone)
     {
         if (options.Resume && alreadyDone.Contains(file.Path)) return false;
+        if (options.Mode == ExportMode.Full && (AudioInputs.IsHcaKeyPath(file.Path) ||
+            options.CriHcaKeyPath is { } key && file is OsGameFile local &&
+            string.Equals(Path.GetFullPath(key), local.ActualFile.FullName, StringComparison.OrdinalIgnoreCase)))
+            return false;
+        if (options.AudioOnly) return file.IsUePackage || IsLooseAudio(file);
         if (options.Mode == ExportMode.Raw) return true;
         if (options.Mode == ExportMode.Legacy) return !file.IsUePackagePayload;
         if (file.IsUePackagePayload) return options.WriteRawPackages;
         if (file.IsUePackage) return true;
 
-        return options.Mode == ExportMode.Full && options.WriteRawMisc;
+        return options.Mode == ExportMode.Full && (options.WriteRawMisc ||
+            options.WriteAssets && options.ConvertAudio && options.AudioFormat != AudioFormat.Wav && IsLooseAudio(file));
     }
 
     // ------------------------------------------------------------------ per entry
 
     private async Task<WorkResult> ProcessFileAsync(GameFile file, CancellationToken ct)
     {
+        if (_options.AudioOnly)
+            return file.IsUePackage
+                ? await ExportAudioPackageAsync(file, ct)
+                : await ExportLooseSoundAsync(file, ct);
+
         if (_options.Mode == ExportMode.Raw)
         {
             using var reservation = _rawInputBudget is { } budget
@@ -613,6 +645,8 @@ public sealed partial class BulkExporter : IDisposable
 
         if (!file.IsUePackage)
         {
+            if (_options.Mode == ExportMode.Full && _options.WriteAssets && WantsPortableAudio && IsLooseAudio(file))
+                return await ExportLooseSoundAsync(file, ct);
             var path = OutputPath(file.Path);
             return new WorkResult(WriteBytes(path, file.Read()), false, [path]);
         }
@@ -690,6 +724,7 @@ public sealed partial class BulkExporter : IDisposable
         {
             if (KindOf(export) != kind) continue;
             if (!_options.ExportMaterials && export is UMaterialInterface) continue;
+            if (IsSoundExport(export)) continue;
             if (HasNothingToConvert(export)) continue;
 
             // Plenty of export types have no file form at all: components, user data, notifies.
@@ -772,59 +807,6 @@ public sealed partial class BulkExporter : IDisposable
         }
     }
 
-    // ------------------------------------------------------------------ audio
-
-    /// <summary>
-    /// Sound waves are the one asset class CUE4Parse has no exporter for, so decode them here.
-    /// Shipping audio is usually Bink, which almost nothing reads, so hand it to vgmstream for a
-    /// .wav as well when that tool is around.
-    /// </summary>
-    private async Task<WorkResult> ExportSoundsAsync(UObject[] exports, GameFile file, CancellationToken ct)
-    {
-        var outputRoot = Path.GetFullPath(_options.OutputDirectory);
-        var directory = Path.GetDirectoryName(Path.GetRelativePath(outputRoot, OutputPath(file.Path)))!;
-        var wrote = false;
-        var hadErrors = false;
-        var outputs = new List<string>();
-
-        foreach (var export in exports)
-        {
-            if (export is not (USoundWave or UAkMediaAssetData)) continue;
-
-            SoundDecoder.Decode(export, true, out var format, out var data);
-            if (data is null || data.Length == 0) continue;
-
-            var extension = string.IsNullOrWhiteSpace(format) ? "" : SafeName(format.ToLowerInvariant().TrimStart('.'));
-            if (extension.Length == 0) extension = "bin";
-            var name = SafeName(export.Name);
-            var soundPath = OutputPath(Path.Combine(directory, $"{name}.{extension}"));
-
-            wrote |= WriteBytes(soundPath, data);
-            outputs.Add(soundPath);
-
-            // "bin" means the format is unknown; vgmstream would only fail on it on every run.
-            if (_options.ConvertAudio && extension is not ("wav" or "ogg" or "bin"))
-            {
-                var wavPath = OutputPath(Path.Combine(directory, $"{name}.wav"));
-                var conversion = await Audio.TryConvertToWavAsync(soundPath, wavPath, ct);
-                if (conversion == AudioConversionStatus.Converted)
-                {
-                    wrote = true;
-                    outputs.Add(wavPath);
-                }
-                else if (conversion == AudioConversionStatus.Failed)
-                {
-                    hadErrors = true;
-                    Interlocked.Increment(ref _failedObjects);
-                    RecordError($"{file.Path} :: {export.Name}",
-                        new IOException("vgmstream did not produce a complete WAV file"), file.Path);
-                }
-            }
-        }
-
-        return new WorkResult(wrote, hadErrors, outputs);
-    }
-
     // ------------------------------------------------------------------ output plumbing
 
     private string OutputPath(string containerPath)
@@ -834,7 +816,11 @@ public sealed partial class BulkExporter : IDisposable
             var root = Path.GetFullPath(_options.OutputDirectory);
             var output = Path.GetFullPath(containerPath, root);
             var relative = Path.GetRelativePath(root, output);
-            if (IsChildPath(relative) && !IsControlPath(relative)) return output;
+            if (IsChildPath(relative) && !IsControlPath(relative))
+            {
+                if (_options.ScriptsOnly) ValidateScriptOutputPath(containerPath, relative, output, root);
+                return output;
+            }
         }
 
         throw new IOException($"The entry path cannot be written in the export folder: {containerPath}");
@@ -876,7 +862,7 @@ public sealed partial class BulkExporter : IDisposable
 
     // A previous JSON or conversion run must not mark packages as extracted.
     private string IndexPath => Path.Combine(_options.OutputDirectory,
-        $"_completed.{_options.Mode.ToString().ToLowerInvariant()}.txt");
+        $"_completed.{(_options.AudioOnly ? "audio" : _options.Mode.ToString().ToLowerInvariant())}.txt");
 
     private HashSet<string> ReadIndex(string? profile = null)
     {
@@ -885,6 +871,7 @@ public sealed partial class BulkExporter : IDisposable
 
         var completed = ResumeJournal.Load(IndexPath, _options.OutputDirectory,
             profile ?? ResumeJournal.CreateProfile(_options));
+        if (_options.ScriptsOnly) completed.RemoveWhere(path => !CanUseScriptOutput(path));
         if (completed.Count > 0)
             Log.Info($"resuming: {completed.Count} entries already finished (pass --overwrite to redo them)");
 
@@ -927,7 +914,8 @@ public sealed partial class BulkExporter : IDisposable
 
         // A drive root or a folder with restricted subfolders must not stop the export.
         foreach (var temporary in Directory.EnumerateFiles(_options.OutputDirectory, "*" + AtomicFile.TemporarySuffix,
-                     new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0 }))
+                     new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true,
+                         AttributesToSkip = FileAttributes.ReparsePoint }))
             AtomicFile.TryDelete(temporary);
 
         Directory.CreateDirectory(StagingBase);
@@ -1077,6 +1065,6 @@ public sealed partial class BulkExporter : IDisposable
     public void Dispose()
     {
         try { CloseRun(); }
-        finally { _provider.Dispose(); }
+        finally { if (_ownsProvider) _provider.Dispose(); }
     }
 }

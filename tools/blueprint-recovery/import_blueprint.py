@@ -2,7 +2,8 @@
 
 Requires UE 5.8 with the Python Editor Script Plugin. A schema 1 plan creates
 one Blueprint. A schema 2 plan creates a group ordered by dependencies. The
-destination defaults to /Game/RecoveredBlueprints. Existing assets are kept.
+destination defaults to /Game/RecoveredBlueprints. Plans can preserve the
+source package folders under that destination. Existing assets are kept.
 
 Use --plan, --destination, and --report, or set UEBULKEXPORT_BLUEPRINT_PLAN,
 UEBULKEXPORT_BLUEPRINT_DESTINATION, and UEBULKEXPORT_BLUEPRINT_REPORT before
@@ -28,10 +29,23 @@ import unreal
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 ACTOR_CLASS = "/Script/Engine.Actor"
 LIBRARY_CLASS = "/Script/Engine.BlueprintFunctionLibrary"
+SUBTRACT_INT_FUNCTION = "/Script/Engine.KismetMathLibrary:Subtract_IntInt"
+INTPOINT_SUBTRACT_BODY = "intpoint-member-subtract-return"
+USER_STRUCT_TYPE = "user-struct"
+USER_STRUCT_WRITE_BODY = "user-struct-member-subtract-write-return"
+USER_STRUCT_FIELD_TYPES = ("int", "name", "string", "text")
+UNREAL_TEXT_ESCAPES = str.maketrans({**{chr(code): f"\\u{code:04x}" for code in range(1, 32)}, '"': '\\"', "\\": "\\\\"})
 SCENE_COMPONENT_CLASS = "/Script/Engine.SceneComponent"
 STATIC_MESH_COMPONENT_CLASS = "/Script/Engine.StaticMeshComponent"
-SCENE_CLASSES = (SCENE_COMPONENT_CLASS, STATIC_MESH_COMPONENT_CLASS)
-OBJECT_PATH = re.compile(r"/(?:[A-Za-z0-9_]+/)+([A-Za-z0-9_]+)\.\1\Z")
+CAMERA_COMPONENT_CLASS = "/Script/Engine.CameraComponent"
+SKELETAL_MESH_COMPONENT_CLASS = "/Script/Engine.SkeletalMeshComponent"
+SCENE_CLASSES = (SCENE_COMPONENT_CLASS, STATIC_MESH_COMPONENT_CLASS, CAMERA_COMPONENT_CLASS, SKELETAL_MESH_COMPONENT_CLASS)
+SCALAR_TYPES = ("bool", "int", "int64", "float", "double", "string", "name")
+CAMERA_SETTINGS = {"fieldOfView": ("field_of_view", "float"), "aspectRatio": ("aspect_ratio", "float"),
+                   "constrainAspectRatio": ("constrain_aspect_ratio", "bool"),
+                   "usePawnControlRotation": ("use_pawn_control_rotation", "bool")}
+OBJECT_PATH = re.compile(r"/(?:[A-Za-z0-9_-]+/)+([A-Za-z0-9_-]+)\.\1\Z")
+INVALID_PACKAGE_FOLDER = re.compile(r"[\\:*?\"<>|' ,.&!~@#\x00-\x1f\x7f-\x9f]")
 
 
 def require(condition, message):
@@ -59,16 +73,24 @@ def validate_name(value, kind):
 
 
 def validate_type(value, context):
-    require(value in ("int", "bool"), f"Unsupported type in {context}: {value!r}.")
+    require(value in SCALAR_TYPES, f"Unsupported type in {context}: {value!r}.")
     return value
 
 
 def validate_value(value, data_type, context):
-    if data_type == "int":
-        require(type(value) is int and -(2 ** 31) <= value < 2 ** 31,
-                f"{context} must be a signed 32-bit integer.")
-    else:
+    if data_type in ("int", "int64"):
+        bits = 64 if data_type == "int64" else 32
+        require(type(value) is int and -(2 ** (bits - 1)) <= value < 2 ** (bits - 1),
+                f"{context} must be a signed {bits}-bit integer.")
+    elif data_type == "bool":
         require(type(value) is bool, f"{context} must be a Boolean.")
+    elif data_type in ("float", "double"):
+        require(type(value) in (int, float) and -float("inf") < value < float("inf") and
+                (data_type != "float" or abs(value) <= 3.4028235e38),
+                f"{context} must be a finite {data_type} value.")
+    else:
+        require(isinstance(value, str) and "\0" not in value and (data_type != "name" or len(value) < 1024),
+                f"{context} must be a valid {data_type} value.")
 
 
 def validate_seq(value, context):
@@ -77,8 +99,11 @@ def validate_seq(value, context):
     return value
 
 
-def validate_member(member, context):
-    return validate_name(member.get("name"), context), validate_type(member.get("type"), context)
+def validate_member(member, context, allow_intpoint=False):
+    data_type = member.get("type")
+    if not (allow_intpoint and data_type == "intpoint"):
+        validate_type(data_type, context)
+    return validate_name(member.get("name"), context), data_type
 
 
 def add_unique(names, name, context):
@@ -116,11 +141,11 @@ def validate_property(body, variables, context):
 
 def validate_property_write(body, variables, inputs, context):
     data_type = validate_property(body, variables, context)
+    require(data_type in SCALAR_TYPES, f"A scalar property write requires a scalar member in {context}.")
     if "parameter" in body:
-        require("value" not in body and len(inputs) == 1 and inputs[0]["name"] == body["parameter"] and
-                inputs[0]["type"] == data_type, f"The property write requires a matching scalar parameter in {context}.")
+        require("value" not in body and any(item["name"] == body["parameter"] and item["type"] == data_type for item in inputs),
+                f"The property write requires a matching scalar parameter in {context}.")
     else:
-        require(not inputs, f"A literal property write requires no inputs in {context}.")
         validate_value(body.get("value"), data_type, f"Property value of {context}")
 
 
@@ -204,6 +229,25 @@ def validate_component_properties(component, name):
     if "clearStaticMesh" in component:
         require(component["classPath"] == STATIC_MESH_COMPONENT_CLASS and component["clearStaticMesh"] is True,
                 f"A static mesh clear must explicitly be true on a StaticMeshComponent in {name}.")
+    if "camera" in component:
+        settings = component["camera"]
+        require(component["classPath"] == CAMERA_COMPONENT_CLASS and isinstance(settings, dict) and
+                settings.keys() <= CAMERA_SETTINGS.keys(), f"Invalid camera settings for {name}.")
+        for key, value in settings.items():
+            if value is not None:
+                validate_value(value, CAMERA_SETTINGS[key][1], f"{name}.{key}")
+    if "skeletal" in component:
+        skeletal = component["skeletal"]
+        require(component["classPath"] == SKELETAL_MESH_COMPONENT_CLASS and isinstance(skeletal, dict),
+                f"Unexpected skeletal mesh settings on {name}.")
+        validate_asset_path(skeletal.get("mesh"), f"skeletal mesh on {name}")
+        if "playback" in skeletal:
+            playback = skeletal["playback"]
+            require(isinstance(playback, dict), f"Invalid single-node playback settings on {name}.")
+            validate_asset_path(playback.get("animation"), f"animation on {name}")
+            require(type(playback.get("looping")) is bool and type(playback.get("playing")) is bool and
+                    finite_number(playback.get("position")) and playback["position"] >= 0 and finite_number(playback.get("playRate")),
+                    f"Invalid position, play rate or playback flags on {name}.")
 
 
 def validate_components(plan, parent, members, prior):
@@ -251,6 +295,39 @@ def validate_components(plan, parent, members, prior):
         validate_component_properties(patch, name)
 
 
+def validate_struct_value(value, data_type, context):
+    if data_type != "text":
+        validate_value(value, data_type, context)
+        return
+    require(isinstance(value, dict) and set(value) in ({"source"}, {"source", "namespace", "key"}),
+            f"{context} must identify the FText source and any localization identity.")
+    for key, part in value.items():
+        validate_value(part, "string", f"{context}.{key}")
+    require("key" not in value or value["key"], f"{context} must have a nonempty localization key.")
+
+
+def validate_structs(plan):
+    structs = {}
+    for descriptor in validate_seq(plan.get("structs", []), "structs"):
+        source = descriptor.get("sourcePath")
+        validate_asset_path(source, "cooked user-defined struct")
+        require(source not in structs, f"Duplicate user-defined struct {source}.")
+        name = validate_name(descriptor.get("name"), "user-defined struct")
+        require(source.rsplit(".", 1)[1] == name, f"Struct name {name} does not match {source}.")
+        fields = validate_seq(descriptor.get("fields"), f"{source}.fields")
+        require(fields, f"User-defined struct {source} must contain fields.")
+        names = set()
+        for field in fields:
+            field_name = validate_name(field.get("name"), "struct field")
+            add_unique(names, field_name, "struct field")
+            data_type = field.get("type")
+            require(data_type in USER_STRUCT_FIELD_TYPES, f"Unsupported type for {source}.{field_name}.")
+            if "defaultValue" in field:
+                validate_struct_value(field["defaultValue"], data_type, f"Default for {source}.{field_name}")
+        structs[source] = descriptor
+    return structs
+
+
 def validate_blueprint(plan, prior):
     require(type(plan.get("schemaVersion")) is int and plan["schemaVersion"] == 1,
             "Each Blueprint must be a schemaVersion 1 plan.")
@@ -265,15 +342,31 @@ def validate_blueprint(plan, prior):
     inherited_variables, inherited_functions = ancestor_members(parent, prior)
     members = {field.casefold() for field in inherited_variables}
     variable_types = dict(inherited_variables)
+    structs, struct_members = validate_structs(plan), {}
     validate_components(plan, parent, members, prior)
     variables = validate_seq(plan.get("variables"), f"{name}.variables")
     require(parent != LIBRARY_CLASS or not variables, f"A function library cannot have variables in {name}.")
     for variable in variables:
-        variable_name, data_type = validate_member(variable, "variable")
+        if variable.get("type") == USER_STRUCT_TYPE:
+            variable_name = validate_name(variable.get("name"), "variable")
+            source_struct = variable.get("typeReference")
+            require(isinstance(source_struct, str) and source_struct in structs,
+                    f"Unsupported user-defined struct for {name}.{variable_name}.")
+            struct_members[variable_name] = source_struct
+            field_types = {field["name"]: field["type"] for field in structs[source_struct]["fields"]}
+            if "defaultValue" in variable:
+                values = variable["defaultValue"]
+                require(isinstance(values, dict) and values.keys() <= field_types.keys(),
+                        f"Unknown user-defined struct default for {name}.{variable_name}.")
+                for field, value in values.items():
+                    validate_struct_value(value, field_types[field], f"Default for {name}.{variable_name}.{field}")
+            data_type = USER_STRUCT_TYPE
+        else:
+            variable_name, data_type = validate_member(variable, "variable")
+            if "defaultValue" in variable:
+                validate_value(variable["defaultValue"], data_type, f"Default for {variable_name}")
         add_unique(members, variable_name, "Blueprint member")
         variable_types[variable_name] = data_type
-        if "defaultValue" in variable:
-            validate_value(variable["defaultValue"], data_type, f"Default for {variable_name}")
 
     defaults = set()
     for default in validate_seq(plan.get("inheritedDefaults", []), f"{name}.inheritedDefaults"):
@@ -301,10 +394,13 @@ def validate_blueprint(plan, prior):
                 require(kind == "instance-call-return", f"Unexpected object input in {context}.")
                 parameter_name = validate_name(parameter.get("name"), f"parameter of {context}")
             else:
-                parameter_name, _ = validate_member(parameter, f"parameter of {context}")
+                parameter_name, _ = validate_member(parameter, f"parameter of {context}", kind == INTPOINT_SUBTRACT_BODY)
             add_unique(names, parameter_name, f"parameter of {context}")
         for parameter in outputs:
-            parameter_name, _ = validate_member(parameter, f"parameter of {context}")
+            if kind == USER_STRUCT_WRITE_BODY and parameter.get("type") == USER_STRUCT_TYPE:
+                parameter_name = validate_name(parameter.get("name"), f"parameter of {context}")
+            else:
+                parameter_name, _ = validate_member(parameter, f"parameter of {context}", kind == INTPOINT_SUBTRACT_BODY)
             add_unique(names, parameter_name, f"parameter of {context}")
         if kind == "constant-return":
             require(not inputs and len(outputs) == 1 and outputs[0]["name"] == "ReturnValue",
@@ -314,6 +410,27 @@ def validate_blueprint(plan, prior):
             require(len(inputs) == 1 and len(outputs) == 1 and outputs[0]["name"] == "ReturnValue" and
                     inputs[0]["type"] == outputs[0]["type"] and inputs[0]["name"] == body.get("parameter"),
                     f"A parameter return requires one matching input and one same-type ReturnValue in {context}.")
+        elif kind == "integer-subtract-return":
+            require(len(inputs) == 1 and inputs[0]["type"] == "int" and inputs[0]["name"] == body.get("parameter") and
+                    len(outputs) == 1 and outputs[0]["name"] == "ReturnValue" and outputs[0]["type"] == "int",
+                    f"Integer subtraction requires one integer input and one integer ReturnValue in {context}.")
+            validate_value(body.get("value"), "int", f"Integer subtrahend of {context}")
+        elif kind == INTPOINT_SUBTRACT_BODY:
+            require(len(inputs) == 1 and inputs[0]["type"] == "intpoint" and inputs[0]["name"] == body.get("parameter") and
+                    len(outputs) == 1 and outputs[0]["name"] == "ReturnValue" and outputs[0]["type"] == "intpoint" and
+                    body.get("property") in ("X", "Y"),
+                    f"IntPoint subtraction requires one IntPoint input, a field X or Y and one IntPoint ReturnValue in {context}.")
+            validate_value(body.get("value"), "int", f"IntPoint subtrahend of {context}")
+        elif kind == USER_STRUCT_WRITE_BODY:
+            property_name = validate_name(body.get("property"), f"property of {context}")
+            member = validate_name(body.get("member"), f"struct field of {context}")
+            source_struct = struct_members.get(property_name)
+            require(not pure and not inputs and len(outputs) == 1 and outputs[0]["type"] == USER_STRUCT_TYPE and
+                    source_struct is not None and outputs[0].get("typeReference") == source_struct,
+                    f"A struct write requires one same-type output and a local instance property in {context}.")
+            require(any(field["name"] == member and field["type"] == "int" for field in structs[source_struct]["fields"]),
+                    f"Struct field {member} must be an int32 in {context}.")
+            validate_value(body.get("value"), "int", f"Integer subtrahend of {context}")
         elif kind == "conditional-return":
             require(not pure and len(inputs) == 1 and inputs[0]["type"] == "bool" and
                     inputs[0]["name"] == body.get("condition") and len(outputs) == 1 and
@@ -342,9 +459,10 @@ def validate_blueprint(plan, prior):
         add_unique(members, event_name, "Blueprint member")
         context = f"{name}.{event_name}"
         inputs = validate_seq(event.get("inputs"), f"{context}.inputs")
-        require(len(inputs) <= 1, f"A recovered custom event may have one scalar input in {context}.")
+        names = set()
         for parameter in inputs:
-            validate_member(parameter, f"parameter of {context}")
+            parameter_name, _ = validate_member(parameter, f"parameter of {context}")
+            add_unique(names, parameter_name, f"parameter of {context}")
         body = event.get("body")
         require(isinstance(body, dict), f"Event body declaration is required in {context}.")
         if body.get("kind") == "property-write":
@@ -354,6 +472,16 @@ def validate_blueprint(plan, prior):
     omissions = plan.get("omissions", [])
     require(isinstance(omissions, list) and all(isinstance(item, str) for item in omissions),
             "omissions must contain strings.")
+    return structs
+
+
+def destination_asset_path(parts, descriptor):
+    folder = descriptor.get("destinationFolder", "")
+    require(isinstance(folder, str), "The recovery destination folder must be a string.")
+    relative_parts = folder.split("/") if folder else []
+    require(all(part and not INVALID_PACKAGE_FOLDER.search(part) for part in relative_parts),
+            f"Unsupported recovery destination folder: {folder!r}.")
+    return "/".join([*parts, *relative_parts, descriptor["name"]])
 
 
 def validate_plan(plan, destination):
@@ -367,14 +495,22 @@ def validate_plan(plan, destination):
     blueprints = [plan] if plan["schemaVersion"] == 1 else validate_seq(plan.get("blueprints"), "blueprints")
     require(blueprints, "The Blueprint plan is empty.")
     paths = []
-    names, sources, prior = set(), set(), {}
+    names, sources, prior, structs = set(), set(), {}, {}
     for blueprint in blueprints:
-        validate_blueprint(blueprint, prior)
-        add_unique(names, blueprint["name"], "destination asset")
+        definitions = validate_blueprint(blueprint, prior)
+        for source, descriptor in definitions.items():
+            target = destination_asset_path(parts, descriptor)
+            if source in structs:
+                require(structs[source] == (target, descriptor), f"Conflicting definitions for {source}.")
+            else:
+                add_unique(names, target, "destination asset")
+                structs[source] = (target, descriptor)
+        path = destination_asset_path(parts, blueprint)
+        add_unique(names, path, "destination asset")
         add_unique(sources, blueprint["sourceAsset"], "cooked Blueprint")
         prior[blueprint["sourceAsset"]] = blueprint
-        paths.append("/".join(parts) + "/" + blueprint["name"])
-    return blueprints, paths
+        paths.append(path)
+    return blueprints, paths, structs
 
 
 def pin_literal(value):
@@ -385,6 +521,45 @@ def pin_literal(value):
 
 def connect(source, target, message):
     require(source.is_valid() and target.is_valid() and source.try_create_connection(target), message)
+
+
+def add_integer_subtract(graph, operand, value, context, position):
+    lib = unreal.BlueprintEditorLibrary
+    subtract = graph.add_call_function_node(SUBTRACT_INT_FUNCTION)
+    require(subtract is not None, f"Could not create native integer subtraction in {context}.")
+    lib.set_node_pos(subtract, position)
+    connect(operand, lib.find_input_pin(subtract, "A"), f"Could not connect the integer operand in {context}.")
+    subtrahend = lib.find_input_pin(subtract, "B")
+    require(subtrahend.is_valid() and subtrahend.set_pin_value(pin_literal(value)),
+            f"Could not set the integer subtrahend in {context}.")
+    return lib.find_output_pin(subtract, "ReturnValue")
+
+
+def add_intpoint_subtract(graph, source, result, body, context):
+    lib = unreal.BlueprintEditorLibrary
+    language_api = unreal.InternationalizationLibrary
+    language = language_api.get_current_language()
+    change_language = language.split("-", 1)[0] != "en"
+    # The graph editor's struct actions are addressed by their localized menu names.
+    if change_language:
+        require(language_api.set_current_language("en"), f"Could not resolve IntPoint actions in {context}.")
+    try:
+        split = graph.create_node_from_name("||BreakIntPoint", unreal.Vector2D(300, 120), [source])
+        combine = graph.create_node_from_name("||MakeIntPoint", unreal.Vector2D(940, 120), [result])
+    finally:
+        if change_language:
+            language_api.set_current_language(language)
+    require(split is not None and split.get_class().get_name() == "K2Node_BreakStruct" and
+            combine is not None and combine.get_class().get_name() == "K2Node_MakeStruct",
+            f"Could not create the IntPoint struct nodes in {context}.")
+
+    connect(source, lib.find_input_pin(split, "IntPoint"), f"Could not read the input IntPoint in {context}.")
+    for field in ("X", "Y"):
+        value = lib.find_output_pin(split, field)
+        if field == body["property"]:
+            value = add_integer_subtract(graph, value, body["value"], context, unreal.IntPoint(610, 230))
+        connect(value, lib.find_input_pin(combine, field), f"Could not set IntPoint.{field} in {context}.")
+    connect(lib.find_output_pin(combine, "IntPoint"), result, f"Could not return the rebuilt IntPoint in {context}.")
 
 
 def add_property_write(graph, entry, parameters, body, context):
@@ -403,6 +578,82 @@ def add_property_write(graph, entry, parameters, body, context):
     value = body["value"]
     require(pin.is_valid() and pin.set_pin_value(pin_literal(value)), f"Could not set the property value in {context}.")
     return {"property": name, "value": value}
+
+
+def struct_field_literal(value, data_type):
+    if data_type != "text":
+        return pin_literal(value)
+    def unreal_quote(text):
+        return '"' + text.translate(UNREAL_TEXT_ESCAPES) + '"'
+    if "key" in value:
+        arguments = ", ".join(unreal_quote(value[part]) for part in ("namespace", "key", "source"))
+        return f"NSLOCTEXT({arguments})"
+    return f"INVTEXT({unreal_quote(value['source'])})"
+
+
+def create_user_struct(path, descriptor):
+    lib = unreal.BlueprintEditorLibrary
+    folder, name = path.rsplit("/", 1)
+    asset = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, folder, unreal.UserDefinedStruct, unreal.StructureFactory())
+    require(asset is not None, f"Could not create user-defined struct {path}.")
+    fields = descriptor["fields"]
+    field_names = [item["name"] for item in fields]
+    pin_types = [lib.get_basic_type_by_name(item["type"]) for item in fields]
+    defaults = [struct_field_literal(item["defaultValue"], item["type"]) if "defaultValue" in item else "" for item in fields]
+    internal_names = [str(field) for field in unreal.UEBulkExportStructLibrary.configure_user_defined_struct(
+        asset, field_names, pin_types, defaults)]
+    require(len(internal_names) == len(field_names) and len(set(internal_names)) == len(field_names) and
+            all(name and name.lower() != "none" for name in internal_names),
+            f"Could not configure the cooked fields of {path}.")
+    return {"asset": asset, "fields": dict(zip(field_names, fields)), "internalNames": dict(zip(field_names, internal_names))}
+
+
+def create_struct_operation(graph, context_pin, operation, x, y, context):
+    matches = [action for action in graph.list_available_nodes([context_pin]) if action.startswith(f"||{operation}")]
+    require(len(matches) == 1, f"Could not identify the {operation} action for {context}.")
+    node = graph.create_node_from_name(matches[0], unreal.Vector2D(x, y), [context_pin])
+    require(node is not None and node.get_class().get_name() == f"K2Node_{operation}Struct",
+            f"Could not create the {operation} struct node in {context}.")
+    return node
+
+
+def add_user_struct_write(graph, returned, output, info, body, context):
+    lib = unreal.BlueprintEditorLibrary
+    prop = body["property"]
+    getter = graph.add_get_member_variable_node(prop)
+    setter = graph.add_set_member_variable_node(prop)
+    require(getter is not None and setter is not None, f"Could not create the instance property nodes in {context}.")
+    source = lib.find_output_pin(getter, prop)
+    target = lib.find_input_pin(setter, prop)
+    require(source.is_valid() and target.is_valid(), f"Could not identify the instance property pins in {context}.")
+
+    language_api = unreal.InternationalizationLibrary
+    language = language_api.get_current_language()
+    change_language = language.split("-", 1)[0] != "en"
+    if change_language:
+        require(language_api.set_current_language("en"), f"Could not resolve struct actions in {context}.")
+    try:
+        split = create_struct_operation(graph, source, "Break", 320, 150, context)
+        combine = create_struct_operation(graph, target, "Make", 970, 150, context)
+    finally:
+        if change_language:
+            language_api.set_current_language(language)
+
+    struct_pin = info["asset"].get_name()
+    connect(source, lib.find_input_pin(split, struct_pin), f"Could not read the struct from {prop} in {context}.")
+    for field, internal in info["internalNames"].items():
+        value = lib.find_output_pin(split, internal)
+        if field == body["member"]:
+            value = add_integer_subtract(graph, value, body["value"], context, unreal.IntPoint(640, 320))
+        connect(value, lib.find_input_pin(combine, internal), f"Could not connect struct field {field} in {context}.")
+    connect(lib.find_output_pin(combine, struct_pin), target, f"Could not assign the rebuilt {prop} in {context}.")
+    entry = graph.find_graph_entry_pin()
+    connect(entry, lib.find_execute_pin(setter), f"Could not execute the assignment to {prop} in {context}.")
+    connect(lib.find_then_pin(setter), lib.find_execute_pin(returned), f"Could not return after writing {prop} in {context}.")
+    connect(lib.find_output_pin(setter, "Output_Get"), lib.find_input_pin(returned, output),
+            f"Could not return the updated {prop} in {context}.")
+    for node, position in ((entry.get_owning_node(), (0, 0)), (getter, (0, 150)), (setter, (1270, 0)), (returned, (1550, 0))):
+        lib.set_node_pos(node, unreal.IntPoint(*position))
 
 
 def read_mesh_map(path):
@@ -424,8 +675,9 @@ MATERIAL_CHANNELS = (
     ("normalTexturePath", None, "MP_NORMAL", "RGB"),
     ("roughnessTexturePath", "roughness", "MP_ROUGHNESS", "R"),
     ("metallicTexturePath", "metallic", "MP_METALLIC", "R"),
-    ("occlusionTexturePath", None, "MP_AMBIENT_OCCLUSION", "R"),
-    (None, "specular", "MP_SPECULAR", "R"),
+    ("occlusionTexturePath", "ambientOcclusion", "MP_AMBIENT_OCCLUSION", "R"),
+    ("specularTexturePath", "specular", "MP_SPECULAR", "R"),
+    ("emissiveTexturePath", "emissiveColor", "MP_EMISSIVE_COLOR", "RGB"),
 )
 COLLISION_SHAPES = ("boxes", "spheres", "capsules")
 VECTOR_FIELDS = ("x", "y", "z")
@@ -518,8 +770,8 @@ def read_prepared_material(entry, original):
         if not scalar_field or entry.get(scalar_field) is None:
             continue
         value = entry[scalar_field]
-        if scalar_field == "baseColor":
-            validate_coordinates(value, ("r", "g", "b", "a"), f"base color for {original}")
+        if scalar_field in ("baseColor", "emissiveColor"):
+            validate_coordinates(value, ("r", "g", "b", "a"), f"{scalar_field} for {original}")
         else:
             require(finite_number(value), f"Invalid {scalar_field} value for {original}.")
     return entry
@@ -534,8 +786,23 @@ def read_prepared_texture(entry, directory, original):
     return {**entry, "file": path}
 
 
+def read_prepared_skeleton(entry, original):
+    bones = validate_seq(entry.get("bones"), f"bones of {original}")
+    require(1 <= len(bones) <= 1024, f"Invalid bone count in {original}.")
+    names = set()
+    for index, bone in enumerate(bones):
+        name = bone.get("name")
+        require(isinstance(name, str) and 0 < len(name) <= 128 and name.isprintable() and name.casefold() != "none",
+                f"Invalid bone name in {original}.")
+        parent = bone.get("parentIndex")
+        require(type(parent) is int and (parent == -1 if index == 0 else 0 <= parent < index),
+                f"Invalid parent on {original}.{name}.")
+        add_unique(names, name, "skeleton bone")
+    return entry
+
+
 def read_mesh_imports(path):
-    bundle = {"meshes": {}, "materials": {}, "textures": {}}
+    bundle = {"meshes": {}, "materials": {}, "textures": {}, "skeletons": {}, "skeletalMeshes": {}, "animations": {}}
     if not path:
         return {**bundle, "warnings": set()}
     manifest = filesystem_path(path)
@@ -554,8 +821,14 @@ def read_mesh_imports(path):
                 data = read_prepared_mesh(entry, directory, original)
             elif field == "materials":
                 data = read_prepared_material(entry, original)
-            else:
+            elif field == "textures":
                 data = read_prepared_texture(entry, directory, original)
+            elif field == "skeletons":
+                data = read_prepared_skeleton(entry, original)
+            else:
+                validate_asset_path(entry.get("skeletonPath"), f"shared skeleton for {original}")
+                source_field, extensions = ("geometryPath", (".glb",)) if field == "skeletalMeshes" else ("tracksPath", (".json",))
+                data = {**entry, "file": prepared_file(directory, entry.get(source_field), extensions, original)}
             bundle[field][original] = data
     bundle["warnings"] = {item["sourceObjectPath"] for item in validate_seq(payload.get("warnings", []), "mesh import warnings")
                           if isinstance(item.get("sourceObjectPath"), str)}
@@ -613,6 +886,36 @@ def prepare_meshes(plans, mesh_map, mesh_imports):
     return meshes, imports
 
 
+def prepare_skeletal_assets(plans, bundle, warnings):
+    bindings, meshes, skeletons, animations = {}, {}, {}, {}
+
+    # Missing source assets are allowed only when extraction recorded a warning.
+    def prepare(path, available, pending, native_type, description):
+        if path in bindings or path in pending:
+            return
+        if path in available:
+            pending[path] = available[path]
+        else:
+            bindings[path] = resolve_surface_asset(path, native_type, description, bundle["warnings"], warnings)
+
+    for blueprint in plans:
+        for component in blueprint.get("components", []):
+            settings = component.get("skeletal")
+            if settings is None:
+                continue
+            mesh_path = settings["mesh"]
+            prepare(mesh_path, bundle["skeletalMeshes"], meshes, unreal.SkeletalMesh, "SkeletalMesh")
+            if mesh_path in meshes:
+                skeleton_path = meshes[mesh_path]["skeletonPath"]
+                skeleton = bundle["skeletons"].get(skeleton_path)
+                require(skeleton is not None, f"Prepared mesh {mesh_path} has no shared skeleton data for {skeleton_path}.")
+                skeletons[skeleton_path] = skeleton
+            if "playback" in settings and (mesh_path in meshes or bindings[mesh_path] is not None):
+                animation_path = settings["playback"]["animation"]
+                prepare(animation_path, bundle["animations"], animations, unreal.AnimSequence, "AnimSequence")
+    return bindings, meshes, skeletons, animations
+
+
 def validate_interchange_content_path(content_directory):
     if os.name != "nt":
         return
@@ -666,16 +969,111 @@ def prepare_surfaces(meshes, bundle):
 
 
 def import_prepared_asset(object_path, file, pipeline, native_type, description):
+    imported = run_asset_import(object_path, file, pipeline)
+    require(len(imported) == 1 and isinstance(imported[0], native_type) and imported[0].get_path_name() == object_path,
+            f"Could not import one {description} at the exact path {object_path}.")
+    return imported[0]
+
+
+def run_asset_import(object_path, file, pipeline):
     package = object_path.rsplit(".", 1)[0]
     directory, name = package.rsplit("/", 1)
     manager = unreal.InterchangeManager.get_interchange_manager_scripted()
     source = manager.create_source_data(str(file))
     parameters = unreal.ImportAssetParameters(is_automated=True, replace_existing=False, destination_name=name,
                                                override_pipelines=[unreal.SoftObjectPath(pipeline.get_path_name())])
-    imported = list(manager.import_asset(directory, source, parameters))
-    require(len(imported) == 1 and isinstance(imported[0], native_type) and imported[0].get_path_name() == object_path,
-            f"Could not import one {description} at the exact path {object_path}.")
-    return imported[0]
+    return list(manager.import_asset(directory, source, parameters))
+
+
+def import_skeletal_mesh(path, data, skeleton_data, skeleton, assets):
+    pipeline = unreal.InterchangeGenericAssetsPipeline()
+    pipeline.set_editor_property("asset_name", path.rsplit(".", 1)[1])
+    mesh_pipeline = pipeline.get_editor_property("mesh_pipeline")
+    mesh_pipeline.set_editor_property("import_static_meshes", False)
+    mesh_pipeline.set_editor_property("create_physics_asset", False)
+    pipeline.get_editor_property("animation_pipeline").set_editor_property("import_animations", False)
+    material_pipeline = pipeline.get_editor_property("material_pipeline")
+    material_pipeline.set_editor_property("import_materials", False)
+    material_pipeline.get_editor_property("texture_pipeline").set_editor_property("import_textures", False)
+    common = pipeline.get_editor_property("common_skeletal_meshes_and_animations_properties")
+    common.set_editor_property("try_auto_select_skeleton", False)
+    if skeleton is not None:
+        common.set_editor_property("skeleton", skeleton)
+    imported = run_asset_import(path, data["file"], pipeline)
+    meshes = [item for item in imported if isinstance(item, unreal.SkeletalMesh)]
+    require(len(meshes) == 1 and meshes[0].get_path_name() == path, f"Could not import the exact skeletal mesh {path}.")
+    mesh = meshes[0]
+    actual = mesh.get_editor_property("skeleton")
+    require(isinstance(actual, unreal.Skeleton) and (skeleton is None or actual == skeleton),
+            f"The imported mesh {path} does not bind to the required shared skeleton.")
+    bones = skeleton_data["bones"]
+    component = unreal.SkeletalMeshComponent()
+    component.set_skeletal_mesh_asset(mesh)
+    require(component.get_num_bones() == len(bones), f"The skinned GLB changed the number of bones in {path}.")
+    for index, bone in enumerate(bones):
+        parent = "None" if index == 0 else bones[bone["parentIndex"]]["name"]
+        require(str(component.get_bone_name(index)) == bone["name"] and str(component.get_parent_bone(bone["name"])) == parent,
+                f"The skinned GLB changed the hierarchy of {bone['name']} in {path}.")
+    if skeleton is None:
+        target = data["skeletonPath"]
+        if actual.get_path_name() != target:
+            require(assets.rename_loaded_asset(actual, target) and actual.get_path_name() == target,
+                    f"Could not preserve the source Skeleton path {target}.")
+    return mesh, actual
+
+
+def read_baked_tracks(path, bone_names, context):
+    require(path.stat().st_size <= 64 * 1024 * 1024, f"Baked tracks are too large for {context}.")
+    with path.open("r", encoding="utf-8-sig") as stream:
+        data = json.load(stream)
+    require(isinstance(data, dict) and data.get("schemaVersion") == 1, f"Invalid baked tracks for {context}.")
+    frames, numerator, denominator = (data.get(field) for field in ("frameCount", "rateNumerator", "rateDenominator"))
+    require(all(type(value) is int and value > 0 for value in (frames, numerator, denominator)) and
+            numerator <= 480000 and denominator <= 1000 and finite_number(data.get("rateScale")), f"Invalid timing for {context}.")
+    tracks = validate_seq(data.get("tracks"), f"baked tracks for {context}")
+    require(tracks and (frames + 1) * len(tracks) <= 250000, f"Invalid sample count for {context}.")
+    names = set()
+    for track in tracks:
+        name = track.get("bone")
+        require(isinstance(name, str) and name in bone_names, f"Unknown animation bone in {context}: {name!r}.")
+        add_unique(names, name, "animation bone")
+        for field, axes in (("translations", VECTOR_FIELDS), ("rotations", ("x", "y", "z", "w")), ("scales", VECTOR_FIELDS)):
+            values = track.get(field)
+            require(isinstance(values, list) and len(values) == frames + 1, f"Invalid {field} key count for {context}.{name}.")
+            for value in values:
+                validate_coordinates(value, axes, f"{field} for {context}.{name}")
+    return data
+
+
+def create_skeletal_animation(path, entry, skeleton, skeleton_data):
+    data = read_baked_tracks(entry["file"], {bone["name"] for bone in skeleton_data["bones"]}, path)
+    package = path.rsplit(".", 1)[0]
+    directory, name = package.rsplit("/", 1)
+    factory = unreal.AnimSequenceFactory()
+    factory.set_editor_property("target_skeleton", skeleton)
+    animation = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, directory, unreal.AnimSequence, factory)
+    require(isinstance(animation, unreal.AnimSequence) and animation.get_path_name() == path and
+            animation.get_editor_property("skeleton") == skeleton, f"Could not create the exact animation {path}.")
+    animation.set_editor_property("rate_scale", data["rateScale"])
+    controller = animation.get_editor_property("controller")
+    require(controller is not None, f"The native animation data controller is unavailable for {path}.")
+    controller.open_bracket("Recover cooked bone animation", False)
+    try:
+        controller.set_frame_rate(unreal.FrameRate(data["rateNumerator"], data["rateDenominator"]), False)
+        controller.set_number_of_frames(unreal.FrameNumber(data["frameCount"]), False)
+        for track in data["tracks"]:
+            name = track["bone"]
+            require(controller.add_bone_curve(name, False), f"Could not add track {path}.{name}.")
+            translations = [unreal.Vector(**key) for key in track["translations"]]
+            rotations = [unreal.Quat(**key) for key in track["rotations"]]
+            scales = [unreal.Vector(**key) for key in track["scales"]]
+            require(controller.set_bone_track_keys(name, translations, rotations, scales, False), f"Could not author keys for {path}.{name}.")
+    finally:
+        controller.close_bracket(False)
+    duration = data["frameCount"] * data["rateDenominator"] / data["rateNumerator"]
+    require(abs(animation.get_play_length() - duration) < 0.001, f"Animation duration changed while creating {path}.")
+    return animation, {"sourceObjectPath": path, "createdAnimation": animation.get_path_name(),
+                       "skeleton": skeleton.get_path_name(), "tracks": len(data["tracks"]), "duration": duration}
 
 
 def import_texture(path, data, pipeline):
@@ -831,7 +1229,8 @@ def import_static_mesh(object_path, entry, pipeline, materials, mesh_editor):
 
 
 def component_class(class_path):
-    return unreal.StaticMeshComponent if class_path == STATIC_MESH_COMPONENT_CLASS else unreal.SceneComponent
+    return {SCENE_COMPONENT_CLASS: unreal.SceneComponent, STATIC_MESH_COMPONENT_CLASS: unreal.StaticMeshComponent,
+            CAMERA_COMPONENT_CLASS: unreal.CameraComponent, SKELETAL_MESH_COMPONENT_CLASS: unreal.SkeletalMeshComponent}[class_path]
 
 
 def apply_component_properties(template, component, meshes):
@@ -842,11 +1241,29 @@ def apply_component_properties(template, component, meshes):
     for key, property_name in COMPONENT_FLAGS:
         if key in component:
             template.set_editor_property(property_name, component[key])
+    for key, value in component.get("camera", {}).items():
+        if value is not None:
+            template.set_editor_property(CAMERA_SETTINGS[key][0], value)
     if "staticMesh" in component or component.get("clearStaticMesh"):
         mesh = meshes.get(component.get("staticMesh"))
         template.set_static_mesh(mesh)
         require(template.get_editor_property("static_mesh") == mesh,
                 f"Could not assign the static mesh to {component['name']}.")
+    if "skeletal" in component:
+        settings = component["skeletal"]
+        mesh = meshes.get(settings["mesh"])
+        if mesh is not None:
+            template.set_skeletal_mesh_asset(mesh)
+            require(template.get_skeletal_mesh_asset() == mesh, f"Could not assign skeletal mesh to {component['name']}.")
+            playback = settings.get("playback")
+            animation = meshes.get(playback["animation"]) if playback else None
+            if animation is not None and animation.get_editor_property("skeleton") == mesh.get_editor_property("skeleton"):
+                template.set_animation_mode(unreal.AnimationMode.ANIMATION_SINGLE_NODE, False)
+                template.override_animation_data(animation, playback["looping"], playback["playing"],
+                                                 playback["position"], playback["playRate"])
+                data = template.get_editor_property("animation_data")
+                require(data.get_editor_property("anim_to_play") == animation,
+                        f"Could not save single-node animation settings on {component['name']}.")
 
 
 def local_scs_nodes(blueprint):
@@ -997,7 +1414,7 @@ def create_event_wrapper(blueprint, event, native_name, types):
     return graph
 
 
-def create_blueprint(plan, full_path, recovered, meshes):
+def create_blueprint(plan, full_path, recovered, meshes, structs):
     lib = unreal.BlueprintEditorLibrary
     graph_api = unreal.BlueprintGraphEditor
     parent_name = plan["parentClass"]
@@ -1012,7 +1429,16 @@ def create_blueprint(plan, full_path, recovered, meshes):
     blueprint = lib.create_blueprint_asset_with_parent(full_path, parent)
     require(blueprint is not None and lib.get_blueprint_parent_class(blueprint) == parent,
             f"Could not create a Blueprint with its matching parent at {full_path}.")
-    types = {name: lib.get_basic_type_by_name(name) for name in ("int", "bool")}
+    types = {name: lib.get_basic_type_by_name("real" if name in ("float", "double") else name)
+             for name in SCALAR_TYPES}
+    if any(function["body"]["kind"] == INTPOINT_SUBTRACT_BODY for function in plan["functions"]):
+        types["intpoint"] = lib.get_struct_type(unreal.IntPoint.static_struct())
+    # The convenience API defaults all Real pins to double. Import the reflected
+    # struct fields to keep the single-precision subtype from the cooked graph.
+    require(types["float"].import_text("(PinCategory=real,PinSubCategory=float)"),
+            "Could not create a single-precision Blueprint pin type.")
+    struct_types = {item["sourcePath"]: lib.get_struct_type(structs[item["sourcePath"]]["asset"])
+                    for item in plan.get("structs", [])}
     create_components(blueprint, plan.get("components", []), meshes)
     create_component_overrides(blueprint, plan.get("componentOverrides", []), recovered, meshes)
 
@@ -1021,8 +1447,13 @@ def create_blueprint(plan, full_path, recovered, meshes):
         graph = graph_api.get_graph_editor_by_name(blueprint, "EventGraph")
         require(graph is not None, "The new Blueprint has no editable EventGraph.")
         for variable in plan["variables"]:
-            value = pin_literal(variable["defaultValue"]) if "defaultValue" in variable else ""
-            require(graph.add_member_variable(variable["name"], types[variable["type"]], value),
+            data_type = variable["type"]
+            if data_type == USER_STRUCT_TYPE:
+                pin_type, value = struct_types[variable["typeReference"]], ""
+            else:
+                pin_type = types[data_type]
+                value = pin_literal(variable["defaultValue"]) if "defaultValue" in variable else ""
+            require(graph.add_member_variable(variable["name"], pin_type, value),
                     f"Could not create variable {variable['name']}.")
 
         graphs.append(("EventGraph", graph))
@@ -1091,11 +1522,13 @@ def create_blueprint(plan, full_path, recovered, meshes):
             returned = returns[0]
         else:
             for parameter in function["outputs"]:
-                returned = graph.add_graph_output_parameter(parameter["name"], types[parameter["type"]])
+                data_type = parameter["type"]
+                pin_type = struct_types[parameter["typeReference"]] if data_type == USER_STRUCT_TYPE else types[data_type]
+                returned = graph.add_graph_output_parameter(parameter["name"], pin_type)
                 require(returned is not None, f"Could not create output {name}.{parameter['name']}.")
         body = function["body"]
         kind = body["kind"]
-        if returned is not None and kind != "conditional-return":
+        if returned is not None and kind not in ("conditional-return", USER_STRUCT_WRITE_BODY):
             connect(graph.find_graph_entry_pin(), lib.find_execute_pin(returned), f"Could not connect the result in {name}.")
 
         status = {"name": name, "status": kind}
@@ -1110,6 +1543,22 @@ def create_blueprint(plan, full_path, recovered, meshes):
             connect(parameters[body["parameter"]], lib.find_input_pin(returned, "ReturnValue"),
                     f"Could not connect the recovered return parameter in {name}.")
             status["parameter"] = body["parameter"]
+        elif kind == "integer-subtract-return":
+            lib.set_node_pos(graph.find_graph_entry_pin().get_owning_node(), unreal.IntPoint(0, 0))
+            lib.set_node_pos(returned, unreal.IntPoint(680, 0))
+            result = add_integer_subtract(graph, parameters[body["parameter"]], body["value"], name, unreal.IntPoint(340, 120))
+            connect(result, lib.find_input_pin(returned, "ReturnValue"), f"Could not return the integer result in {name}.")
+            status.update({"parameter": body["parameter"], "value": body["value"]})
+        elif kind == INTPOINT_SUBTRACT_BODY:
+            lib.set_node_pos(graph.find_graph_entry_pin().get_owning_node(), unreal.IntPoint(0, 0))
+            lib.set_node_pos(returned, unreal.IntPoint(1240, 0))
+            add_intpoint_subtract(graph, parameters[body["parameter"]], lib.find_input_pin(returned, "ReturnValue"), body, name)
+            status.update({"parameter": body["parameter"], "property": body["property"], "value": body["value"]})
+        elif kind == USER_STRUCT_WRITE_BODY:
+            output = function["outputs"][0]
+            add_user_struct_write(graph, returned, output["name"], structs[output["typeReference"]], body, name)
+            status.update({"property": body["property"], "member": body["member"], "value": body["value"],
+                           "typeReference": output["typeReference"]})
         elif kind == "conditional-return":
             branch = graph.add_branch_node()
             other = graph.add_return_node()
@@ -1178,6 +1627,15 @@ def create_blueprint(plan, full_path, recovered, meshes):
         require(not graph.list_nodes_with_errors(), f"Blueprint compiler reported errors in {name}.")
     require(compiled, f"Blueprint compilation failed for {full_path}.")
     inherited_defaults = plan.get("inheritedDefaults", [])
+    struct_defaults = [item for item in plan["variables"] if item["type"] == USER_STRUCT_TYPE and item.get("defaultValue")]
+    if struct_defaults:
+        default = unreal.get_default_object(lib.generated_class(blueprint))
+        for variable in struct_defaults:
+            info = structs[variable["typeReference"]]
+            values = variable["defaultValue"]
+            literals = [struct_field_literal(value, info["fields"][field]["type"]) for field, value in values.items()]
+            require(unreal.UEBulkExportStructLibrary.set_struct_property_defaults(default, variable["name"], list(values), literals),
+                    f"Could not set the struct default for {variable['name']} in {full_path}.")
     if inherited_defaults:
         default = unreal.get_default_object(lib.generated_class(blueprint))
         for field in inherited_defaults:
@@ -1255,15 +1713,22 @@ def persist(assets, created, packages, report, report_path):
 
 
 def recover(plan, destination, report_path, mesh_map, bundle):
-    plans, paths = validate_plan(plan, destination)
+    plans, paths, struct_definitions = validate_plan(plan, destination)
+    if struct_definitions:
+        require(hasattr(unreal, "UEBulkExportStructLibrary"), "User-defined struct recovery requires the UEBulkExport Struct Bridge.")
     assets = unreal.get_editor_subsystem(unreal.EditorAssetSubsystem)
     content_directory = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_content_dir())
     content_root = filesystem_path(content_directory)
     with project_lock():
         meshes, mesh_imports = prepare_meshes(plans, mesh_map, bundle["meshes"])
         materials, material_imports, textures, texture_imports, warnings = prepare_surfaces(mesh_imports, bundle)
-        prepared = [*mesh_imports, *material_imports, *texture_imports]
-        output_paths = [*paths, *(source.rsplit(".", 1)[0] for source in prepared)]
+        bindings, skeletal_imports, skeleton_data, animation_imports = prepare_skeletal_assets(plans, bundle, warnings)
+        skeletons = {path: resolve_surface_asset(path, unreal.Skeleton, "Skeleton", set(), warnings)
+                     for path in skeleton_data if not path.startswith("/Game/")}
+        prepared = [*mesh_imports, *material_imports, *texture_imports, *skeletal_imports,
+                    *(path for path in skeleton_data if path not in skeletons), *animation_imports]
+        output_paths = [*paths, *(path for path, _ in struct_definitions.values()),
+                        *(source.rsplit(".", 1)[0] for source in prepared)]
         packages = [content_root.joinpath(*path.split("/")[2:]).with_suffix(".uasset") for path in output_paths]
         names = set()
         for path, package in zip(output_paths, packages):
@@ -1271,9 +1736,28 @@ def recover(plan, destination, report_path, mesh_map, bundle):
             require(not assets.does_asset_exist(path) and not package.exists() and
                     not package.with_suffix(".umap").exists(), f"An asset already exists at {path}.")
 
-        created = []
+        reserved_skeletons = set(skeletons)
+        for path, entry in skeletal_imports.items():
+            target = entry["skeletonPath"]
+            if target in reserved_skeletons:
+                continue
+            reserved_skeletons.add(target)
+            implicit_path = path.rsplit(".", 1)[0] + "_Skeleton"
+            if implicit_path != target.rsplit(".", 1)[0]:
+                require(implicit_path.casefold() not in names and not assets.does_asset_exist(implicit_path),
+                        f"A temporary skeletal import would conflict at {implicit_path}.")
+
+        created, structs, struct_reports = [], {}, []
+        for source, (path, descriptor) in struct_definitions.items():
+            info = create_user_struct(path, descriptor)
+            asset = info["asset"]
+            structs[source] = info
+            created.append(asset)
+            struct_reports.append({"sourcePath": source, "createdStruct": asset.get_path_name(), "fieldNames": info["internalNames"]})
         mesh_reports, material_reports, texture_reports = [], [], []
-        if mesh_imports or texture_imports:
+        skeletal_reports, skeleton_reports, animation_reports = [], [], []
+        early_skeleton_packages = set()
+        if mesh_imports or texture_imports or skeletal_imports:
             validate_interchange_content_path(content_directory)
         if texture_imports:
             pipeline = unreal.InterchangeGenericTexturePipeline()
@@ -1311,22 +1795,64 @@ def recover(plan, destination, report_path, mesh_map, bundle):
                     **{field: entry[field] for field in (*COLLISION_SHAPES, "materialSlots") if entry[field]},
                 })
 
+        for path, entry in skeletal_imports.items():
+            skeleton_path = entry["skeletonPath"]
+            known_skeleton = skeletons.get(skeleton_path)
+            mesh, skeleton = import_skeletal_mesh(path, entry, skeleton_data[skeleton_path], known_skeleton, assets)
+            if known_skeleton is None:
+                skeletons[skeleton_path] = skeleton
+                created.append(skeleton)
+                early_skeleton_packages.add(skeleton_path.rsplit(".", 1)[0])
+                skeleton_reports.append({"sourceObjectPath": skeleton_path, "createdSkeleton": skeleton.get_path_name(),
+                                         "boneCount": len(skeleton_data[skeleton_path]["bones"])})
+            created.append(mesh)
+            bindings[path] = mesh
+            skeletal_reports.append({"sourceObjectPath": path, "createdSkeletalMesh": mesh.get_path_name(),
+                                     "skeleton": skeleton.get_path_name()})
+        for path, entry in animation_imports.items():
+            skeleton_path = entry["skeletonPath"]
+            require(skeleton_path in skeletons, f"Prepared animation {path} has no imported Skeleton {skeleton_path}.")
+            animation, result = create_skeletal_animation(path, entry, skeletons[skeleton_path], skeleton_data[skeleton_path])
+            bindings[path] = animation
+            created.append(animation)
+            animation_reports.append(result)
+        for blueprint in plans:
+            for component in blueprint.get("components", []):
+                settings = component.get("skeletal", {})
+                playback = settings.get("playback")
+                if playback is None:
+                    continue
+                mesh = bindings.get(settings["mesh"])
+                animation = bindings.get(playback["animation"])
+                if mesh is not None and animation is not None and mesh.get_editor_property("skeleton") != animation.get_editor_property("skeleton"):
+                    warnings.append({"sourceObjectPath": playback["animation"],
+                                     "message": f"Omitted animation binding on {blueprint['name']}.{component['name']} because its Skeleton differs."})
+        meshes.update(bindings)
+
         recovered, reports = {}, []
         for blueprint, path in zip(plans, paths):
-            asset, result = create_blueprint(blueprint, path, recovered, meshes)
+            asset, result = create_blueprint(blueprint, path, recovered, meshes, structs)
             recovered[blueprint["sourceAsset"]] = (blueprint, asset)
             created.append(asset)
             reports.append(result)
         for path, package in zip(output_paths, packages):
-            require(not package.exists() and not package.with_suffix(".umap").exists(),
+            require((path in early_skeleton_packages or not package.exists()) and not package.with_suffix(".umap").exists(),
                     f"An asset appeared during recovery at {path}.")
         report = reports[0] if plan["schemaVersion"] == 1 else {"schemaVersion": 2, "createdBlueprints": reports}
+        if struct_reports:
+            report["createdStructs"] = struct_reports
         if mesh_reports:
             report["importedMeshes"] = mesh_reports
         if material_reports:
             report["importedMaterials"] = material_reports
         if texture_reports:
             report["importedTextures"] = texture_reports
+        if skeletal_reports:
+            report["importedSkeletalMeshes"] = skeletal_reports
+        if skeleton_reports:
+            report["importedSkeletons"] = skeleton_reports
+        if animation_reports:
+            report["importedAnimations"] = animation_reports
         if warnings:
             report["meshWarnings"] = warnings
         persist(assets, created, packages, report, report_path)
@@ -1352,7 +1878,10 @@ def main():
         raise RuntimeError("This adapter requires the Blueprint Graph Editor Python API in Unreal Engine 5.8.")
     imports = read_mesh_imports(os.getenv("UEBULKEXPORT_BLUEPRINT_MESH_IMPORTS"))
     report = recover(plan, args.destination, report_path, read_mesh_map(args.mesh_map), imports)
-    unreal.log(json.dumps(report, ensure_ascii=False))
+    if report_path:
+        unreal.log(f"Blueprint import report: {report_path}")
+    else:
+        unreal.log(json.dumps(report, ensure_ascii=False))
 
 
 if __name__ == "__main__":

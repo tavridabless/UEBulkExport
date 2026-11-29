@@ -93,6 +93,22 @@ public sealed class BulkExporterLifecycleTests
     }
 
     [Fact]
+    public async Task Script_paths_that_normalize_to_another_entry_are_rejected()
+    {
+        using var temp = new TempDir();
+        var options = CreateOptions(temp);
+        options.ScriptsOnly = true;
+        using var exporter = new BulkExporter(options);
+        var file = new SyntheticGameFile("Game/shared.lua", read: () => [3]);
+        var alias = new SyntheticGameFile("Game/Scripts/../shared.lua", read: () => [7]);
+
+        var summary = await exporter.RunAsync([file, alias]);
+
+        Assert.Equal([alias.Path], summary.FailedInputPaths);
+        Assert.Equal([3], File.ReadAllBytes(Path.Combine(options.OutputDirectory, "Game", "shared.lua")));
+    }
+
+    [Fact]
     public void Cancelled_file_selection_stops_before_enumeration()
     {
         using var temp = new TempDir();

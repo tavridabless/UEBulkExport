@@ -11,11 +11,13 @@ internal static class BlueprintCommand
         if (args.Length == 0 || args[0] is "--help" or "-h")
         {
             Log.Raw("""
-                UEBulkExport.Cli blueprint [--report <json>] [--dependency-map <json>]
+                UEBulkExport.Cli blueprint [--report <json>] [--dependency-map <json>] [--pseudocode <txt>]
                     [--plan <json>] [--linked-plan <json>] [--batch-plan <json>] [--class <object-path>]
                     [--max-packages <n>] [--max-instructions <n>] --paks <path> [source options]
                   Source options include --game, --aes, --usmap, --include, --exclude and --paths-file.
+                  Scans all selected packages by default. --max-instructions is a per-package budget.
                   Put blueprint-specific flags before the source options.
+                  --pseudocode writes a readable Kismet listing with VM offsets and bytecode status.
                   --plan targets one class. --linked-plan adds supported Blueprint call targets from the scan.
                   --batch-plan includes all eligible scanned classes and reports recovery coverage.
 
@@ -26,10 +28,11 @@ internal static class BlueprintCommand
         }
 
         var limits = new BlueprintRecoveryLimits();
-        string? reportPath = null, mapPath = null, planPath = null, linkedPlanPath = null, batchPlanPath = null, classPath = null;
+        string? reportPath = null, mapPath = null, pseudocodePath = null;
+        string? planPath = null, linkedPlanPath = null, batchPlanPath = null, classPath = null;
         var index = 0;
         while (index < args.Length && args[index] is
-               ("--report" or "--dependency-map" or "--plan" or "--linked-plan" or "--batch-plan" or "--class" or
+               ("--report" or "--dependency-map" or "--pseudocode" or "--plan" or "--linked-plan" or "--batch-plan" or "--class" or
                 "--max-packages" or "--max-instructions"))
         {
             var flag = args[index++];
@@ -39,6 +42,7 @@ internal static class BlueprintCommand
             {
                 case "--report": reportPath = value; break;
                 case "--dependency-map": mapPath = value; break;
+                case "--pseudocode": pseudocodePath = value; break;
                 case "--plan": planPath = value; break;
                 case "--linked-plan": linkedPlanPath = value; break;
                 case "--batch-plan": batchPlanPath = value; break;
@@ -50,20 +54,21 @@ internal static class BlueprintCommand
 
         if (classPath is not null && planPath is null && linkedPlanPath is null)
             throw new UserFacingException("Use --class together with --plan or --linked-plan.");
-        var outputPaths = new[] { reportPath, mapPath, planPath, linkedPlanPath, batchPlanPath }
+        var outputPaths = new[] { reportPath, mapPath, pseudocodePath, planPath, linkedPlanPath, batchPlanPath }
             .OfType<string>().Select(Path.GetFullPath).ToArray();
         var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         if (outputPaths.Distinct(pathComparer).Count() != outputPaths.Length)
-            throw new UserFacingException("Choose separate paths for the report, dependency map and reconstruction plans.");
+            throw new UserFacingException("Choose separate paths for the Blueprint reports and reconstruction plans.");
 
         var source = Cli.ParseArguments(["--mode", "full", .. args[index..]]);
         var report = BlueprintRecovery.Inspect(source, limits, ct);
         if (reportPath is not null) BlueprintRecovery.WriteReport(report, reportPath);
         if (mapPath is not null) BlueprintRecovery.WriteDependencyMap(report, mapPath);
+        if (pseudocodePath is not null) BlueprintPseudocode.Write(report, pseudocodePath, ct);
         Log.Raw($"Inspected {report.PackagesInspected}/{report.PackagesSelected} packages. Found {report.Classes.Count} cooked Blueprint classes.");
         foreach (var item in report.Classes) Log.Raw($"{item.Path}\t{item.Functions.Count} functions");
         if (report.PackageLimitReached || report.InstructionLimitReached || report.MetadataLimitReached)
-            Log.Raw("The report reached an inspection limit. Narrow the source filter or raise the relevant budget.");
+            Log.Raw("The report reached an inspection limit. See the report for the affected packages or raise the relevant budget.");
         if (report.PackagesSkipped > 0 || report.PackagesFailed > 0 || report.LockedContainers > 0)
             Log.Raw($"Packages skipped: {report.PackagesSkipped}; read failures: {report.PackagesFailed}; locked containers: {report.LockedContainers}.");
         if (report.IncompleteClasses > 0 || report.IncompleteFunctions > 0 || report.DiagnosticsOmitted > 0)

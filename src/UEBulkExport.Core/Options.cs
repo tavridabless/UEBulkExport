@@ -22,6 +22,8 @@ public enum ExportMode
     List
 }
 
+public enum AudioFormat { Wav, Ogg, Mp3 }
+
 public sealed class Options
 {
     public string PaksDirectory { get; set; } = "";
@@ -30,6 +32,9 @@ public sealed class Options
     public string? OodlePath { get; set; }
     public string? ZlibPath { get; set; }
     public string? VgmStreamPath { get; set; }
+    public string? FFmpegPath { get; set; }
+    public string? CriHcaKeyPath { get; set; }
+    public string? RadAudioDecoderPath { get; set; }
     public EGame Game { get; set; } = EGame.GAME_UE5_3;
     public ETexturePlatform Platform { get; set; } = ETexturePlatform.DesktopMobile;
     public ExportMode Mode { get; set; } = ExportMode.Legacy;
@@ -58,11 +63,15 @@ public sealed class Options
     public bool WriteRawPackages { get; set; }
     public bool ExportMaterials { get; set; }
     public bool ConvertAudio { get; set; } = true;
+    public AudioFormat AudioFormat { get; set; }
+    public bool DumpFailedAudioRaw { get; set; }
     public bool ExportWorlds { get; set; } = true;
     public bool Resume { get; set; } = true;
     public bool Verbose { get; set; }
     public bool DryRun { get; set; }
     public string? RetocPath { get; set; }
+    internal bool AudioOnly { get; set; }
+    internal bool ScriptsOnly { get; set; }
 
     public EMeshFormat MeshFormat { get; set; } = EMeshFormat.Gltf2;
     public EMeshFormat? AnimFormatOverride { get; set; }
@@ -115,6 +124,7 @@ public sealed class Options
           UEBulkExport.Cli compare --help                      (compare two builds)
           UEBulkExport.Cli source --help                       (recover or decompile managed C#)
           UEBulkExport.Cli blueprint --help                    (inspect and restore cooked Blueprint logic)
+          UEBulkExport.Cli scripts --help                      (export scripts stored as container entries)
         PATHS
           --paks <path>         Where the containers are. Accepts the Paks folder itself, any
                                 folder above it (the game's root works), or a single .utoc file.
@@ -158,7 +168,7 @@ public sealed class Options
           --no-raw-misc         Skip loose non-package files (.ini, .png, .ttf, .mp4 ...).
           --no-worlds           Skip .umap levels. Levels are written as USD - the only level
                                 format available - and they are large.
-          --no-audio-convert    Keep BINKA/ADPCM audio as-is instead of also writing a .wav.
+          --no-audio-convert    Keep audio in its source format.
           --raw-packages        Additionally dump the untouched .uasset/.ubulk bytes.
           --materials           Export materials as assets and let meshes pull in the materials
                                 and textures they reference. For materials this replaces the
@@ -171,6 +181,10 @@ public sealed class Options
                                 Animations and standalone skeletons. glTF cannot carry either
                                 on its own, so it is not valid here.
           --texture <f>         png (default) | tga | jpeg | webp
+          --audio <f>           wav (default) | ogg | mp3. OGG/MP3 encoding uses FFmpeg.
+          --cri-hca-key-file <file>  Apply a local key file to CRI HCA type 56.
+          --radadec <file>      RAD Audio decoder executable for cooked Unreal RADA (Windows).
+          --dump-failed-raw      Save unreadable audio bytes and format diagnostics in AudioFailed.
           --quality <q>         highest (default) | lowest | all    (which mesh LODs to write)
           --nanite <n>          nonanite (default) | naniteonly | nanitefirst | nanitelast
           --sockets <f>         bone (default) | socket | none
@@ -182,6 +196,7 @@ public sealed class Options
           --oodle <file>        Oodle library. Auto-detected, else downloaded on first run.
           --zlib <file>         zlib-ng library. Same treatment.
           --vgmstream <file>    vgmstream-cli, used to turn BINKA/ADPCM audio into .wav.
+          --ffmpeg <file>       FFmpeg for OGG/MP3 encoding. Auto-detected on PATH.
 
         MISC
           --verbose             Log every file written.

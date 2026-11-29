@@ -13,14 +13,21 @@
     <PackageReference Include="ICSharpCode.Decompiler" />
     <PackageReference Include="Newtonsoft.Json" />
     <PackageReference Include="Microsoft.Bcl.Memory" />
+    <PackageReference Include="VGAudio" />
   </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="UEBulkExport.Tests" />
     <None Update="ThirdParty/ILSpy-LICENSE.txt" TargetPath="ILSpy-LICENSE.txt"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="ThirdParty/VGAudio-LICENSE.txt" TargetPath="VGAudio-LICENSE.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="../../tools/blueprint-recovery/import_blueprint.py"
                       LogicalName="UEBulkExport.ImportBlueprint" />
+    <EmbeddedResource Include="../../tools/blueprint-recovery/StructBridge/UEBulkExportStructBridge.uplugin"
+                      LogicalName="UEBulkExport.StructBridge/UEBulkExportStructBridge.uplugin" />
+    <EmbeddedResource Include="../../tools/blueprint-recovery/StructBridge/Source/**/*.cs;../../tools/blueprint-recovery/StructBridge/Source/**/*.h;../../tools/blueprint-recovery/StructBridge/Source/**/*.cpp"
+                      LogicalName="UEBulkExport.StructBridge/Source/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

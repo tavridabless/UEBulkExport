@@ -15,7 +15,8 @@ internal sealed record BlueprintMeshMaterialSlot(int SlotIndex, string SlotName,
 internal sealed record BlueprintMaterialColor(double R, double G, double B, double A);
 internal sealed record BlueprintExtractedMaterial(string SourceObjectPath, string? BaseColorTexturePath,
     string? NormalTexturePath, string? RoughnessTexturePath, string? MetallicTexturePath, string? OcclusionTexturePath,
-    BlueprintMaterialColor? BaseColor, double? Roughness, double? Metallic, double? Specular);
+    BlueprintMaterialColor? BaseColor, double? Roughness, double? Metallic, double? Specular,
+    string? SpecularTexturePath, double? AmbientOcclusion, string? EmissiveTexturePath, BlueprintMaterialColor? EmissiveColor);
 internal sealed record BlueprintExtractedTexture(string SourceObjectPath, string FilePath, bool Srgb,
     int Width, int Height, bool NormalMap);
 
@@ -95,10 +96,12 @@ public sealed partial class BulkExporter
                 };
 
                 var result = new BlueprintExtractedMaterial(sourcePath, Texture("baseColor"), Texture("normal"), Texture("roughness"),
-                    Texture("metallic"), Texture("occlusion"), Color(), Scalar("roughness"), Scalar("metallic"), Scalar("specular"));
+                    Texture("metallic"), Texture("occlusion"), Color("baseColor"), Scalar("roughness"), Scalar("metallic"), Scalar("specular"),
+                    Texture("specular"), Scalar("occlusion"), Texture("emissive"), Color("emissive"));
                 if (result is { BaseColorTexturePath: null, NormalTexturePath: null, RoughnessTexturePath: null,
                         MetallicTexturePath: null, OcclusionTexturePath: null, BaseColor: null, Roughness: null,
-                        Metallic: null, Specular: null })
+                        Metallic: null, Specular: null, SpecularTexturePath: null, AmbientOcclusion: null,
+                        EmissiveTexturePath: null, EmissiveColor: null })
                     Warn(sourcePath, "No supported named material parameters were recovered.");
                 else _materials[sourcePath] = result;
 
@@ -124,13 +127,13 @@ public sealed partial class BulkExporter
                     return null;
                 }
 
-                BlueprintMaterialColor? Color()
+                BlueprintMaterialColor? Color(string channel)
                 {
-                    if (!signals.Colors.TryGetValue("baseColor", out var value)) return null;
-                    if (value is { } color && IsUnitValue(color.R) && IsUnitValue(color.G) &&
-                        IsUnitValue(color.B) && IsUnitValue(color.A))
+                    if (!signals.Colors.TryGetValue(channel, out var value)) return null;
+                    Func<float, bool> valid = channel == "emissive" ? float.IsFinite : IsUnitValue;
+                    if (value is { } color && valid(color.R) && valid(color.G) && valid(color.B) && valid(color.A))
                         return new BlueprintMaterialColor(color.R, color.G, color.B, color.A);
-                    Warn(sourcePath, "The baseColor vector contains unsupported values.");
+                    Warn(sourcePath, $"The {channel} vector contains unsupported values.");
                     return null;
                 }
             }
@@ -330,8 +333,11 @@ public sealed partial class BulkExporter
                 ("ROUGHNESSTEXTURE" or "ROUGHNESSMAP", MaterialSignalKind.Texture) => "roughness",
             ("METALLIC" or "METALNESS", MaterialSignalKind.Texture or MaterialSignalKind.Scalar) or
                 ("METALLICTEXTURE" or "METALLICMAP", MaterialSignalKind.Texture) => "metallic",
-            ("AO" or "OCCLUSION" or "AMBIENTOCCLUSION", MaterialSignalKind.Texture) => "occlusion",
-            ("SPECULAR", MaterialSignalKind.Scalar) => "specular",
+            ("AO" or "OCCLUSION" or "AMBIENTOCCLUSION", MaterialSignalKind.Texture or MaterialSignalKind.Scalar) => "occlusion",
+            ("SPECULAR", MaterialSignalKind.Texture or MaterialSignalKind.Scalar) or
+                ("SPECULARTEXTURE" or "SPECULARMAP", MaterialSignalKind.Texture) => "specular",
+            ("EMISSIVE" or "EMISSIVECOLOR", MaterialSignalKind.Texture or MaterialSignalKind.Color) or
+                ("EMISSIVETEXTURE" or "EMISSIVEMAP", MaterialSignalKind.Texture) => "emissive",
             _ => null
         };
     }

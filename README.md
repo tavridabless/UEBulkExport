@@ -180,14 +180,17 @@ packages. The report includes parent classes, available members and defaults, fu
 decoded Kismet instructions and directly identifiable control-flow edges. Limits and unresolved or
 missing data are visible in the report. The CLI exits with 2 for an empty or incomplete scan.
 
-To recover supported Blueprint classes in one pass, run `blueprint dump`. It creates a fresh UE 5.8
-project with editable assets in `/Game/RecoveredBlueprints`, a dependency map and a coverage report.
+Run `blueprint dump` to recover supported Blueprint classes. It creates a UE 5.8 project, a
+dependency map and a coverage report. Editable Blueprints preserve their source mount and folders
+under `/Game/RecoveredBlueprints`. For example, `/Game/Actors/BP_Door` becomes
+`/Game/RecoveredBlueprints/Game/Actors/BP_Door`.
 It transfers referenced `/Game` StaticMeshes from the archives, including meshes used by component
 overrides. The new assets keep their original object paths, sockets, readable consecutive render LODs
 and supported simple collision primitives. Shared material and texture dependencies are imported
 once. The editor creates editable materials from recognized named parameters in cooked material
-caches and instance overrides, and decodes their supported Texture2D inputs. Installed `/Engine`
-references resolve in the target editor.
+caches and instance overrides, including emissive color and textures, specular textures and scalar
+ambient occlusion. It decodes supported Texture2D inputs. Installed `/Engine` references resolve
+in the target editor.
 `mesh-imports.json` lists data that could only be partially recovered. Original material graphs,
 complex collision data and stripped LODs may be unavailable in the cooked build.
 Use `--managed-dir` to scan loose managed binaries for verified original C# in matching Portable PDBs.
@@ -198,15 +201,37 @@ UEBulkExport.Cli blueprint dump --out "D:\Recovery" --editor "C:\UE_5.8\Engine\B
 ```
 
 The output is stored in a new `recovery-…` folder. Open `Project\RecoveredProject.uproject` when the
-run creates assets. `recovery-result.json` points to the plans and files that were produced. Exit
-code 2 preserves the result and indicates gaps such as skipped classes, stubs or missing sources.
-The CLI dump scans up to 2,000 packages and 100,000 instructions. Coverage records when a limit
-is reached. In the desktop, select **Blueprints → Links → Reconstruction → Recover in a new UE
-project** to restore eligible classes from the current scan. Use `--batch-plan` or the same
-desktop menu to save a plan without launching Unreal Editor.
+run creates assets. `recovery-result.json` points to the generated files, and `blueprint-plan.json`
+lists excluded classes and reconstruction gaps. Exit code 2 indicates a saved result with gaps.
+
+The dump scans all selected packages by default. Use `--max-packages` to bound the scan and
+`--max-instructions` to set the instruction budget per package. To continue an interrupted dump,
+replace `--out` with `--resume "D:\Recovery\recovery-…"` and keep the source and recovery settings.
+On the **Blueprints** page, choose the source, assess coverage, then start recovery. **Resume dump**
+opens an existing recovery folder. After a run you can open the project, the Blueprint skips or
+the dump folder. Use `--batch-plan` or the **Links** menu to save a plan without launching Unreal Editor.
+
+Add `--audio mp3` or `--audio ogg` to save readable project audio in the dump's `Audio` folder.
+The audio pass uses the entire selected container source, including when the Blueprint scan targets
+a single package. It includes supported standalone media beside the containers, UE sound assets,
+Wwise WEM/BNK/PCK, FMOD banks, CRI audio banks and audio tracks in video. Available Wwise event
+names are matched by media ID. FMOD and CRI banks use the subsong names exposed by vgmstream.
+Set `--ffmpeg` if FFmpeg is outside `PATH`. Game codecs and some banks require
+`vgmstream-cli` (`--vgmstream`). Keep `ffprobe` alongside FFmpeg to enumerate all audio tracks in video.
+
+The C# pipeline feeds decoded PCM/WAV to the MP3 or Vorbis encoder through pipes. Valid native
+Vorbis is copied directly for OGG output. MP3 downmixes multichannel sources to stereo. Use
+`--dump-failed-raw` to retain bytes and format details for failed inputs in `AudioFailed`.
+
+On Windows, supply a RAD Audio decoder with `--radadec "C:\Tools\radadec.exe"` or put
+`radadec.exe` on `PATH`. Both inline and stream-cached Unreal RADA SoundWaves are supported.
+For encrypted CRI HCA (type 56), pass `--cri-hca-key-file <file>` or place `<bank-name>.hcakey`
+or `.hcakey` beside the file. The key file can contain a decimal number, `0x`-prefixed hexadecimal
+or the binary CRI key. UEBulkExport verifies the key against the HCA frames and applies the AWB
+subkey before encoding. An external ACB cue sheet supplies track names for its AWB.
 
 ```bat
-UEBulkExport.Cli blueprint --report blueprint.json --dependency-map links.json --linked-plan plan.json --class "/Game/BP_Example.BP_Example_C" --paks "D:\Build\Paks" --game 5.8 --include "/(BP_Example|BFL_Example)[.]uasset$"
+UEBulkExport.Cli blueprint --report blueprint.json --pseudocode kismet.txt --dependency-map links.json --linked-plan plan.json --class "/Game/BP_Example.BP_Example_C" --paks "D:\Build\Paks" --game 5.8 --include "/(BP_Example|BFL_Example)[.]uasset$"
 UEBulkExport.Cli blueprint restore --plan plan.json --editor "C:\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" --project "D:\Recovery\Recovery.uproject"
 ```
 
@@ -214,21 +239,42 @@ Use the exact class path printed by the scan for `--class`. The desktop **Links*
 dependency map show observed parent, function call and directly referenced type relationships.
 The map distinguishes inspected targets, references outside the scan, native targets and unresolved
 calls. In the desktop, select a linked class to inspect it or show indirect links within the scan.
+The optional `--pseudocode` listing shows function signatures, Kismet VM offsets, and bytecode
+status. It prints recognized assignments and branches as pseudocode and keeps opcode names for
+expressions without a shorthand.
 
 Reconstruction creates editable Actor Blueprints and Blueprint Function Libraries in a Windows UE 5.8
-project with the Python Editor Script Plugin. Supported integer and Boolean bodies include constant
-returns, direct parameter returns, a Boolean branch with two literal returns, and verified calls to
-pure Blueprint Function Library functions that return their single scalar argument. A linked plan
+project with the Python Editor Script Plugin. The supported scalar types include Boolean, 32-bit and
+64-bit integers, single- and double-precision numbers, strings and Unreal names. Supported bodies
+include constant returns, direct parameter returns, a Boolean branch with two literal returns, and
+verified calls to pure Blueprint Function Library functions that return their single scalar argument.
+They also include subtracting a constant from an `int32` input or from one field of a native
+`FIntPoint` input while forwarding the other field. These two shapes use the engine's integer
+subtraction node. A linked plan
 also supports proven reads and writes of scalar instance members, multiple custom events with
 typed scalar parameters and supported assignments, and virtual calls to supported pure functions
 without arguments on a typed Blueprint object input. When the editor assigns a generated event
 name, recovery can preserve the original callable entry point with a forwarding function.
+For a user-defined struct with Name, String, Int32, or Text fields, recovery can recreate the
+struct asset, class defaults, and the complete Make/Break pattern that subtracts a literal from
+one field, writes the updated instance property, and returns it. The CLI builds a temporary UE
+editor bridge for plans with user-defined structs, using the selected UE 5.8 installation and its
+supported MSVC toolchain and Windows SDK. The recovered assets use standard Blueprint nodes.
 
-Plans can restore local SceneComponent and StaticMeshComponent trees on an Actor Blueprint, including
-available relative transforms, visibility flags, mesh references and supported socket attachments.
+Plans can restore local SceneComponent, StaticMeshComponent and CameraComponent trees on an Actor
+Blueprint, including available relative transforms, visibility flags, mesh references and supported
+socket attachments. Camera recovery includes available field of view, aspect ratio and pawn-control settings.
 Derived Actor Blueprints can inherit the reconstructed parent, override a supported pure function,
 and retain serialized scalar defaults and supported component template overrides. The plan creates
 the needed classes before their descendants and callers. Include the relevant classes in the scan.
+
+For local SkeletalMeshComponents, the dump imports readable skinned LOD0 geometry and creates one
+shared Skeleton for compatible meshes. It can bake a referenced single-node AnimSequence into
+editable bone tracks and restore its playback settings. The coverage report flags omissions such as
+Animation Blueprint graphs, curve and notify data, extra skeletal LODs, and original physics and materials.
+
+The [Shipping Gauntlet probe](tools/blueprint-recovery/gauntlet/README.md) verifies a live Blueprint
+actor in a packaged PAK or IoStore build.
 
 When restoring a standalone plan, use StaticMesh assets available in the target Unreal Editor
 project. To use a mesh available at another path, pass `--mesh-map` to `blueprint restore` or
@@ -269,6 +315,19 @@ Project generation completes without compiling or running the assembly.
 UEBulkExport.Cli source decompile --assembly "D:\Build\Binaries\Managed\MyGame.dll" --reference-dir "D:\Build\Dependencies" --out "D:\Recovery"
 ```
 
+### Scripts stored as container entries
+
+```powershell
+UEBulkExport.Cli scripts --paks "D:\Build\Paks" --out "D:\Recovery" --game 5.8
+```
+
+The command copies Lua, JavaScript, TypeScript, AngelScript, Python, and JavaScript/TypeScript
+source maps byte for byte. It preserves directory paths and keeps bytecode in its original format.
+Open `Scripts\scripts-report.json` for the selected paths, export status and any locked containers.
+Use `--include` and `--exclude` to filter container paths. Rerunning the command resumes completed
+entries whose files still exist with their recorded lengths. Coverage is limited to scripts stored
+as separate virtual filesystem entries.
+
 ## Output
 
 <p align="center">
@@ -289,7 +348,7 @@ With `--mode full`, the tool instead writes converted files:
 | `UStaticMesh`, `USkeletalMesh` | `.glb` (or ActorX `.psk`/`.pskx`, `.uemodel`, `.usda`) |
 | `USkeleton` | `.pskx` — glTF cannot hold a skeleton on its own |
 | `UAnimSequence`, `UAnimMontage`, `UAnimComposite` | `.psa` (or `.ueanim`, `.usda`) |
-| `USoundWave`, `UAkMediaAssetData` | the original stream (`.binka` / `.ogg` / `.wav`), plus a decoded `.wav` when vgmstream is available |
+| `USoundWave`, `UAkMediaAssetData` | Original stream and, when supported, a decoded WAV or the selected MP3/OGG |
 | `UWorld` (`.umap`) | `.usda` with the full scene graph, plus its referenced meshes |
 | materials | `.json`; with `--materials`, a full material export with textures |
 | `.ini`, `.png`, `.ttf`, `.svg`, `.locres`, `.mp4`, … | copied verbatim |
@@ -545,7 +604,8 @@ run `UEBulkExport.Cli --help` for the authoritative command-line reference.
 | `--no-assets` | Skip mesh/texture/audio/animation conversion |
 | `--no-raw-misc` | Skip loose non-package files |
 | `--no-worlds` | Skip `.umap` levels |
-| `--no-audio-convert` | Do not produce `.wav` alongside BINKA/ADPCM |
+| `--audio <format>` | Select `wav` (default), `ogg` or `mp3` for audio conversion in Full mode |
+| `--no-audio-convert` | Keep the original audio streams and skip conversion |
 | `--raw-packages` | Also dump the untouched `.uasset`/`.ubulk` bytes |
 | `--materials` | Export materials as assets, and let meshes pull in their materials and textures |
 | `--overwrite` | Re-export entries already recorded as done |
@@ -571,6 +631,7 @@ run `UEBulkExport.Cli --help` for the authoritative command-line reference.
 | `--oodle <file>` | Oodle library. Auto-detected, else downloaded |
 | `--zlib <file>` | zlib-ng library. Same treatment |
 | `--vgmstream <file>` | `vgmstream-cli`, used to turn BINKA/ADPCM audio into `.wav` |
+| `--ffmpeg <file>` | FFmpeg executable for MP3 and OGG encoding |
 
 ### Exit codes
 
@@ -711,6 +772,7 @@ or downloaded. Full detail, with licences, in [THIRD-PARTY-NOTICES.md](THIRD-PAR
 | `zlib-ng` | zlib | Downloaded on first run |
 | Oodle Data Compression | **Proprietary** | Downloaded on first run. Never redistributed here — see the notices |
 | vgmstream *(optional)* | ISC | You supply it with `--vgmstream` |
+| FFmpeg *(optional)* | Depends on the FFmpeg build | Use a build from `PATH` or supply it with `--ffmpeg` |
 
 ---
 

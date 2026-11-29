@@ -2,8 +2,10 @@ using System.Text.Json.Serialization;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports;
 using CUE4Parse.UE4.Assets.Exports.Component;
+using CUE4Parse.UE4.Assets.Exports.Component.SkeletalMesh;
 using CUE4Parse.UE4.Assets.Exports.Component.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Engine;
+using CUE4Parse.UE4.Assets.Objects;
 using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse.UE4.Objects.Engine;
 using CUE4Parse.UE4.Objects.UObject;
@@ -12,12 +14,23 @@ namespace UEBulkExport;
 
 public sealed record BlueprintComponentVector(double X, double Y, double Z);
 public sealed record BlueprintComponentRotation(double Pitch, double Yaw, double Roll);
+public sealed record BlueprintCameraSettings(float? FieldOfView, float? AspectRatio, bool? ConstrainAspectRatio,
+    bool? UsePawnControlRotation);
+public sealed record BlueprintSkeletalPlayback(string Animation, bool Looping, bool Playing, float Position, float PlayRate);
+public sealed record BlueprintSkeletalSettings(string Mesh,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BlueprintSkeletalPlayback? Playback);
 public sealed record BlueprintRecoveryComponent(string Name, string? ClassPath, string? Parent,
     bool IsDefaultSceneRoot, string? TemplatePath, string? Socket = null, string? ExternalParent = null,
     string? ExternalOwner = null, BlueprintComponentVector? RelativeLocation = null,
     BlueprintComponentRotation? RelativeRotation = null, BlueprintComponentVector? RelativeScale = null,
     bool? Visible = null, bool? HiddenInGame = null, string? BlockingIssue = null,
-    string? StaticMesh = null, string? VariableGuid = null);
+    string? StaticMesh = null, string? VariableGuid = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BlueprintCameraSettings? Camera { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BlueprintSkeletalSettings? Skeletal { get; init; }
+}
 
 internal sealed record BlueprintReconstructionComponent(string Name, string ClassPath,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Parent, bool IsDefaultSceneRoot,
@@ -27,12 +40,20 @@ internal sealed record BlueprintReconstructionComponent(string Name, string Clas
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Visible,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? HiddenInGame,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? StaticMesh = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Socket = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Socket = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BlueprintCameraSettings? Camera { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BlueprintSkeletalSettings? Skeletal { get; init; }
+}
 
 public static partial class BlueprintRecovery
 {
     internal const string SceneComponentClass = "/Script/Engine.SceneComponent";
     internal const string StaticMeshComponentClass = "/Script/Engine.StaticMeshComponent";
+    internal const string CameraComponentClass = "/Script/Engine.CameraComponent";
+    internal const string SkeletalMeshComponentClass = "/Script/Engine.SkeletalMeshComponent";
 
     internal static bool IsStaticMeshObjectPath(string path)
     {
@@ -69,7 +90,7 @@ public static partial class BlueprintRecovery
             {
                 if (source.Parent != ActorParent)
                     reason = "local scene tree reconstruction requires a direct Actor parent.";
-                else if (component.ClassPath is not (SceneComponentClass or StaticMeshComponentClass))
+                else if (component.ClassPath is not (SceneComponentClass or StaticMeshComponentClass or CameraComponentClass or SkeletalMeshComponentClass))
                     reason = $"unsupported component class {component.ClassPath ?? "<unresolved>"}.";
                 else if (!IsIdentifier(component.Name) || names[component.Name] != 1 ||
                          members.Contains(component.Name))
@@ -97,10 +118,22 @@ public static partial class BlueprintRecovery
                 omissions.Add($"Component {component.Name}: the StaticMesh object path could not be reproduced.");
                 staticMesh = null;
             }
+            var skeletal = component.ClassPath == SkeletalMeshComponentClass ? component.Skeletal : null;
+            if (skeletal is not null && (!IsStaticMeshObjectPath(skeletal.Mesh) ||
+                skeletal.Playback is { } playback && (!IsStaticMeshObjectPath(playback.Animation) ||
+                    !float.IsFinite(playback.Position) || playback.Position < 0 || !float.IsFinite(playback.PlayRate))))
+            {
+                omissions.Add($"Component {component.Name}: the skeletal asset reference or playback settings could not be reproduced.");
+                skeletal = null;
+            }
             members.Add(component.Name);
             var plan = new BlueprintReconstructionComponent(component.Name, component.ClassPath!, component.Parent,
                 component.IsDefaultSceneRoot, component.RelativeLocation, component.RelativeRotation, component.RelativeScale,
-                component.Visible, component.HiddenInGame, staticMesh, component.Socket);
+                component.Visible, component.HiddenInGame, staticMesh, component.Socket)
+            {
+                Camera = component.ClassPath == CameraComponentClass ? component.Camera : null,
+                Skeletal = skeletal
+            };
             available.Add(component.Name, plan);
             projected.Add(plan);
         }
@@ -224,6 +257,8 @@ internal sealed partial class BlueprintRecoveryScan
         {
             BlueprintRecovery.SceneComponentClass => "SceneComponent",
             BlueprintRecovery.StaticMeshComponentClass => "StaticMeshComponent",
+            BlueprintRecovery.CameraComponentClass => "CameraComponent",
+            BlueprintRecovery.SkeletalMeshComponentClass => "SkeletalMeshComponent",
             _ => null
         };
         if (templateClass is null) return evidence;
@@ -248,6 +283,11 @@ internal sealed partial class BlueprintRecoveryScan
                 "bAbsoluteLocation" or "bAbsoluteRotation" or "bAbsoluteScale")
                 continue;
             if (property == "StaticMesh" && componentClass == BlueprintRecovery.StaticMeshComponentClass) continue;
+            if (componentClass == BlueprintRecovery.CameraComponentClass &&
+                property is "FieldOfView" or "AspectRatio" or "bConstrainAspectRatio" or "bUsePawnControlRotation")
+                continue;
+            if (template is USkeletalMeshComponent && property is "SkinnedAsset" or "SkeletalMesh" or "AnimationMode" or "AnimationData")
+                continue;
             if (property == "AttachSocketName" && socket is not null &&
                 ComponentName(template.GetOrDefault<FName>("AttachSocketName")) == socket)
                 continue;
@@ -262,10 +302,54 @@ internal sealed partial class BlueprintRecoveryScan
             Visible = ReadComponentProperty<bool, bool?>(template, "bVisible", value => value, name, issues),
             HiddenInGame = ReadComponentProperty<bool, bool?>(template, "bHiddenInGame", value => value, name, issues),
             StaticMesh = staticMesh,
+            Camera = componentClass == BlueprintRecovery.CameraComponentClass ? ReadCameraSettings(template, name, issues) : null,
+            Skeletal = template is USkeletalMeshComponent skeletal ? ReadSkeletalSettings(skeletal, name, issues) : null,
             BlockingIssue = template.GetOrDefault<bool>("bAbsoluteLocation") || template.GetOrDefault<bool>("bAbsoluteRotation") ||
                             template.GetOrDefault<bool>("bAbsoluteScale")
                 ? "absolute transform flags are outside the supported subset." : null
         };
+    }
+
+    private static BlueprintSkeletalSettings? ReadSkeletalSettings(USkeletalMeshComponent template, string name, List<string> issues)
+    {
+        var reference = template.GetOrDefault<FPackageIndex?>("SkinnedAsset") ?? template.GetOrDefault<FPackageIndex?>("SkeletalMesh");
+        if (reference is not { IsNull: false }) return null;
+        var mesh = ReadTopLevelAssetPath(reference, static type => type == "/Script/Engine.SkeletalMesh");
+        if (mesh is null)
+        {
+            AddComponentIssue(issues, $"Component {name}: the serialized asset is not an exact skeletal mesh.");
+            return null;
+        }
+        var settings = new BlueprintSkeletalSettings(mesh, null);
+        var mode = template.GetOrDefault<FName>("AnimationMode").Text;
+        if (mode is not ("AnimationSingleNode" or "EAnimationMode::AnimationSingleNode"))
+        {
+            if (mode is not ("None" or "AnimationBlueprint" or "EAnimationMode::AnimationBlueprint") ||
+                template.AnimationData?.AnimToPlay is { IsNull: false })
+                AddComponentIssue(issues, $"Component {name}: only the saved single-node animation mode can be reconstructed.");
+            return settings;
+        }
+        if (template.AnimationData is not { AnimToPlay.IsNull: false } playback ||
+            ReadTopLevelAssetPath(playback.AnimToPlay, static type => type == "/Script/Engine.AnimSequence") is not { } animation ||
+            !float.IsFinite(playback.SavedPosition) || playback.SavedPosition < 0 || !float.IsFinite(playback.SavedPlayRate))
+        {
+            AddComponentIssue(issues, $"Component {name}: the saved animation is missing, unsupported or has invalid playback settings.");
+            return settings;
+        }
+        var raw = template.GetOrDefault<FStructFallback?>("AnimationData");
+        return settings with { Playback = new BlueprintSkeletalPlayback(animation,
+            raw?.GetOrDefault("bSavedLooping", true) ?? true, raw?.GetOrDefault("bSavedPlaying", true) ?? true,
+            playback.SavedPosition, playback.SavedPlayRate) };
+    }
+
+    private static BlueprintCameraSettings? ReadCameraSettings(USceneComponent template, string name, List<string> issues)
+    {
+        var fov = ReadComponentProperty<float, float?>(template, "FieldOfView", value => float.IsFinite(value) ? value : null, name, issues);
+        var ratio = ReadComponentProperty<float, float?>(template, "AspectRatio", value => float.IsFinite(value) ? value : null, name, issues);
+        var constrain = ReadComponentProperty<bool, bool?>(template, "bConstrainAspectRatio", value => value, name, issues);
+        var useControlRotation = ReadComponentProperty<bool, bool?>(template, "bUsePawnControlRotation", value => value, name, issues);
+        return fov is null && ratio is null && constrain is null && useControlRotation is null
+            ? null : new(fov, ratio, constrain, useControlRotation);
     }
 
     private static bool TryReadStaticMeshReference(UObject template, out string? staticMesh)

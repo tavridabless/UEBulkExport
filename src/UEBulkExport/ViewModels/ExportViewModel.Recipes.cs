@@ -102,6 +102,8 @@ public sealed partial class ExportViewModel
         RawPackages = options.WriteRawPackages;
         ExportMaterials = options.ExportMaterials;
         SkipAudioConvert = !options.ConvertAudio;
+        SelectedAudioFormat = AudioFormats.First(format => format.Value == options.AudioFormat);
+        DumpFailedAudioRaw = options.DumpFailedAudioRaw;
         SkipWorlds = !options.ExportWorlds;
         Overwrite = !options.Resume;
         Verbose = options.Verbose;

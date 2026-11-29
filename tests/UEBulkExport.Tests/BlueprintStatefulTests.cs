@@ -70,6 +70,15 @@ public sealed class BlueprintStatefulTests
         const string graph = "ExecuteUbergraph_BP_Owner";
         var graphPath = $"{Owner}:{graph}";
         var setCount = Wrapper("AssignCount", Value, "CountInput", 80);
+        var label = Value with { Name = "Label", Type = "StrProperty" };
+        setCount = setCount with
+        {
+            Parameters = [Value, label],
+            Instructions = [setCount.Instructions[0],
+                Op(12, "EX_LetValueOnPersistentFrame", "LabelInput",
+                    operands: [Op(14, "EX_LocalVariable", "Label") with { ReferenceOwner = setCount.Path }]) with { ReferenceOwner = graphPath },
+                .. setCount.Instructions.Skip(1)]
+        };
         var setReady = Wrapper("AssignReady", Value with { Name = "ReadyValue", Type = "BoolProperty" }, "ReadyInput", 85);
         var ready = Field(49, Owner) with { Reference = "Ready" };
         var dispatcher = Function(Owner, graph, "FUNC_Final, FUNC_UbergraphFunction", [Value with { Name = "EntryPoint" }], [
@@ -81,7 +90,8 @@ public sealed class BlueprintStatefulTests
             Op(80, "EX_Jump", target: 10), Op(85, "EX_Jump", target: 48), VoidReturn(90), Op(92, "EX_EndOfScript")
         ]) with
         {
-            LocalVariables = [new BlueprintRecoveryLocal("CountInput", "IntProperty", 1), new BlueprintRecoveryLocal("ReadyInput", "BoolProperty", 1)]
+            LocalVariables = [new BlueprintRecoveryLocal("CountInput", "IntProperty", 1),
+                new BlueprintRecoveryLocal("ReadyInput", "BoolProperty", 1), new BlueprintRecoveryLocal("LabelInput", "StrProperty", 1)]
         };
         var source = Class(Owner, "BP_Owner_C", setCount, setReady, dispatcher);
         source = source with { Variables = [.. source.Variables,
@@ -92,7 +102,7 @@ public sealed class BlueprintStatefulTests
         Assert.Collection(plan.Events!, first =>
         {
             Assert.Equal("AssignCount", first.Name);
-            Assert.Equal(new BlueprintReconstructionPin("Value", "int"), Assert.Single(first.Inputs));
+            Assert.Equal([new BlueprintReconstructionPin("Value", "int"), new BlueprintReconstructionPin("Label", "string")], first.Inputs);
             Assert.Equal("Count", first.Body.Property);
             Assert.Equal("Value", first.Body.Parameter);
         }, second =>
@@ -105,6 +115,17 @@ public sealed class BlueprintStatefulTests
         Assert.Empty(plan.Omissions);
         Assert.Equal(2, result.Coverage!.Summary.EventsReconstructed);
         Assert.Equal(0, result.Coverage.Summary.FunctionsOmitted);
+
+        var literalDispatcher = dispatcher with
+        {
+            Instructions = [dispatcher.Instructions[0],
+                Op(10, "EX_Let", operands: [Field(19, Owner), Op(28, "EX_IntConst", value: 101)]),
+                .. dispatcher.Instructions.Skip(2)]
+        };
+        var constantEvent = BlueprintRecovery.CreateReconstruction(source with { Functions = [setCount, setReady, literalDispatcher] }).Events![0];
+        Assert.Equal(101, constantEvent.Body.Value);
+        Assert.Null(constantEvent.Body.Parameter);
+        Assert.Equal(2, constantEvent.Inputs.Count);
 
         var foreignSlot = setReady with { Instructions = [setReady.Instructions[0] with { Reference = "CountInput" }, .. setReady.Instructions.Skip(1)] };
         var partial = BlueprintRecovery.CreateBatchReconstruction(Report(source with { Functions = [setCount, foreignSlot, dispatcher] }));

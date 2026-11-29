@@ -5,14 +5,16 @@ public static class RecipeCommand
 {
     private static readonly HashSet<string> LocalValues = new(StringComparer.Ordinal)
     {
-        "--paks", "--out", "--aes", "--usmap", "--oodle", "--zlib", "--vgmstream", "--retoc"
+        "--paks", "--out", "--aes", "--usmap", "--oodle", "--zlib", "--vgmstream", "--ffmpeg", "--retoc",
+        "--radadec", "--cri-hca-key-file"
     };
 
     private const string Usage = """
         UEBulkExport.Cli recipe save <file.json> [export options]
         UEBulkExport.Cli recipe run <file.json> --paks <source> --out <destination>
           [--aes <key>] [--usmap <file>] [--oodle <file>] [--zlib <file>]
-          [--vgmstream <file>] [--retoc <file>] [--dry-run] [--verbose]
+          [--vgmstream <file>] [--ffmpeg <file>] [--retoc <file>] [--dry-run] [--verbose]
+          [--radadec <file>] [--cri-hca-key-file <file>]
 
         Save stores portable options and the contents of an optional --paths-file. Set the local
         source, output, mappings, helpers and any AES key when running the recipe.
@@ -77,6 +79,9 @@ public static class RecipeCommand
         options.OodlePath = local.OodlePath;
         options.ZlibPath = local.ZlibPath;
         options.VgmStreamPath = local.VgmStreamPath;
+        options.FFmpegPath = local.FFmpegPath;
+        options.CriHcaKeyPath = local.CriHcaKeyPath;
+        options.RadAudioDecoderPath = local.RadAudioDecoderPath;
         options.RetocPath = local.RetocPath;
         options.AesKeys = local.AesKeys;
         options.DryRun = local.DryRun;

@@ -29,7 +29,7 @@ public sealed class BlueprintRecoveryTests
     }
 
     [Fact]
-    public void Instruction_budget_counts_nested_operands_globally()
+    public void Instruction_budget_counts_nested_operands_within_the_package()
     {
         using var opcode = new FKismetArchive("TestFunction", [(byte)EExprToken.EX_IntOne], null!, new VersionContainer(EGame.GAME_UE5_8));
         var function = new UFunction { ScriptBytecode = [new EX_Return(opcode), new EX_EndOfScript()] };
@@ -74,6 +74,36 @@ public sealed class BlueprintRecoveryTests
         Assert.Null((function with { Instructions = [Instruction(0, "EX_FinalFunction"), .. body] }).ConstantReturn);
         Assert.Null((function with { Instructions = AssignmentReturn(Instruction(18, "EX_IntConst", value: 42), "Other") }).ConstantReturn);
         Assert.Null((function with { Parameters = [Return with { Type = "BoolProperty" }] }).ConstantReturn);
+    }
+
+    [Theory]
+    [InlineData("Int64Property", "int64", "EX_Int64Const", 9007199254740993L)]
+    [InlineData("FloatProperty", "float", "EX_FloatConst", 1.125f)]
+    [InlineData("DoubleProperty", "double", "EX_DoubleConst", 1.23456789012345d)]
+    [InlineData("StrProperty", "string", "EX_UnicodeStringConst", "Привет")]
+    [InlineData("NameProperty", "name", "EX_NameConst", "Item_42")]
+    public void Scalar_plan_preserves_the_default_type_value_and_cooked_literal(string property, string pin, string opcode, object value)
+    {
+        var output = Return with { Type = property };
+        var literal = Instruction(18, opcode, value: value);
+        var constant = Function("ReadConstant", [output], AssignmentReturn(literal));
+        var identity = Function("Identity", [Input with { Type = property }, output],
+            AssignmentReturn(Instruction(18, "EX_LocalVariable", reference: "Value")));
+        var source = new BlueprintRecoveryClass("Game/Test.uasset", "BP_Test_C", "/Game/Test.BP_Test_C",
+            BlueprintRecovery.ActorParent,
+            [new BlueprintRecoveryVariable("Value", property, "", 1, value, BlueprintDefaultStatus.Serialized, "ChildProperties")],
+            [constant, identity], null, true);
+
+        var plan = BlueprintRecovery.CreateReconstruction(source);
+        Assert.Empty(plan.Omissions);
+        var variable = Assert.Single(plan.Variables);
+        Assert.Equal(pin, variable.Type);
+        Assert.Equal(value, variable.DefaultValue);
+        Assert.Equal(pin, Assert.Single(plan.Functions[0].Outputs).Type);
+        Assert.Equal(value, plan.Functions[0].Body.Value);
+        Assert.Equal(pin, Assert.Single(plan.Functions[1].Inputs).Type);
+        Assert.Equal("parameter-return", plan.Functions[1].Body.Kind);
+        Assert.Null((constant with { Instructions = AssignmentReturn(literal with { Opcode = "EX_IntConst" }) }).ConstantReturn);
     }
 
     [Fact]

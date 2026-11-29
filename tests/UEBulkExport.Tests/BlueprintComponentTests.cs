@@ -38,6 +38,50 @@ public sealed class BlueprintComponentTests
     }
 
     [Fact]
+    public void Project_preserves_camera_type_attachment_and_serialized_settings()
+    {
+        var root = Scene("DefaultSceneRoot", null, isDefault: true);
+        var camera = Scene("ViewCamera", root.Name) with
+        {
+            ClassPath = BlueprintRecovery.CameraComponentClass,
+            RelativeLocation = new(20, 0, 80),
+            Camera = new(83, 1.5f, true, null)
+        };
+        var variable = ComponentVariable(camera.Name) with { TypeReference = camera.ClassPath };
+
+        var plan = BlueprintRecovery.CreateReconstruction(Actor([root, camera], [variable]));
+
+        Assert.Empty(plan.Omissions);
+        Assert.Empty(plan.Variables);
+        var rebuilt = plan.Components![1];
+        Assert.Equal(camera.ClassPath, rebuilt.ClassPath);
+        Assert.Equal(camera.Parent, rebuilt.Parent);
+        Assert.Equal(camera.RelativeLocation, rebuilt.RelativeLocation);
+        Assert.Equal(camera.Camera, rebuilt.Camera);
+    }
+
+    [Fact]
+    public void Project_preserves_exact_skeletal_mesh_and_single_node_animation_dependencies()
+    {
+        const string mesh = "/Game/Characters/SK_Probe.SK_Probe";
+        const string animation = "/Game/Animations/Walk.Walk";
+        var root = Scene("DefaultSceneRoot", null, isDefault: true);
+        var skin = Scene("Character", root.Name) with
+        {
+            ClassPath = BlueprintRecovery.SkeletalMeshComponentClass,
+            Skeletal = new(mesh, new(animation, false, true, 0.25f, 0.75f))
+        };
+        var source = Actor([root, skin], [ComponentVariable(skin.Name) with { TypeReference = skin.ClassPath }]);
+
+        var plan = BlueprintRecovery.CreateReconstruction(source);
+        Assert.Empty(plan.Omissions);
+        Assert.Empty(plan.Variables);
+        Assert.Equal(skin.Skeletal, plan.Components![1].Skeletal);
+        var map = BlueprintRecovery.BuildDependencyMap([source], default);
+        Assert.Equal([mesh, animation], map.Edges.Where(edge => edge.Kind == BlueprintDependencyKind.Asset).Select(edge => edge.Target));
+    }
+
+    [Fact]
     public void Project_reports_unsupported_attachment_and_does_not_reparent_orphans()
     {
         var root = Scene("DefaultSceneRoot", null, isDefault: true);

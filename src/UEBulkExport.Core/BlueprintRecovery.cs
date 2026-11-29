@@ -9,7 +9,7 @@ using CUE4Parse.UE4.Objects.UObject;
 
 namespace UEBulkExport;
 
-public sealed record BlueprintRecoveryLimits(int MaxPackages = 200, int MaxInstructions = 20_000);
+public sealed record BlueprintRecoveryLimits(int MaxPackages = int.MaxValue, int MaxInstructions = 100_000);
 
 public enum BlueprintBytecodeStatus { Decoded, Absent, Unparsed, Native, Truncated }
 public enum BlueprintDefaultStatus { Serialized, NotSerialized, UnsupportedType, Unavailable }
@@ -21,6 +21,8 @@ public sealed record BlueprintRecoveryVariable(string Name, string Type, string 
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? TypeReference { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, BlueprintRecoveryStructFieldValue>? StructDefault { get; init; }
 }
 public sealed record BlueprintRecoveryParameter(string Name, string Type, string Flags, int ArrayDimension,
     BlueprintParameterDirection Direction, string Provenance)
@@ -28,7 +30,11 @@ public sealed record BlueprintRecoveryParameter(string Name, string Type, string
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? TypeReference { get; init; }
 }
-public sealed record BlueprintRecoveryLocal(string Name, string Type, int ArrayDimension);
+public sealed record BlueprintRecoveryLocal(string Name, string Type, int ArrayDimension)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TypeReference { get; init; }
+}
 public sealed record BlueprintRecoveryInheritedDefault(string Name, string Type, object Value);
 public sealed record BlueprintRecoveryInstruction(int Offset, string Opcode,
     IReadOnlyList<BlueprintRecoveryInstruction> Operands, string? Reference, object? Value, uint? TargetOffset)
@@ -62,6 +68,7 @@ public sealed record BlueprintRecoveryClass(string PackagePath, string Name, str
     public IReadOnlyList<BlueprintRecoveryComponentOverride> ComponentOverrides { get; init; } = [];
     public IReadOnlyList<string> ComponentOverrideIssues { get; init; } = [];
     public IReadOnlyList<BlueprintRecoveryInheritedDefault> InheritedDefaults { get; init; } = [];
+    public IReadOnlyList<BlueprintRecoveryUserStruct> UserStructs { get; init; } = [];
 }
 
 public sealed record BlueprintRecoveryReport(
@@ -73,6 +80,7 @@ public sealed record BlueprintRecoveryReport(
     public int SchemaVersion => 1;
     public int LockedContainers { get; init; }
     public BlueprintDependencyMap DependencyMap { get; init; } = new([], []);
+    internal string? SourceIdentity { get; init; }
     public int IncompleteClasses => Classes.Count(item => !item.MetadataComplete);
     public int IncompleteFunctions => Classes.Sum(item => item.Functions.Count(function => !function.ParametersComplete ||
         function.BytecodeStatus is BlueprintBytecodeStatus.Unparsed or BlueprintBytecodeStatus.Truncated));
@@ -84,7 +92,6 @@ public sealed record BlueprintRecoveryReport(
 
 public static partial class BlueprintRecovery
 {
-    internal const int MaxPackageLimit = 2_000;
     internal const int MaxInstructionLimit = 100_000;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -98,19 +105,24 @@ public static partial class BlueprintRecovery
     {
         limits ??= new BlueprintRecoveryLimits();
         ValidateLimits(limits);
-        using var exporter = OpenSource(source, cancellationToken);
-        return ReadReport(exporter, limits, cancellationToken);
+        var resolved = ResolveSource(source, cancellationToken);
+        var identity = GetSourceIdentity(resolved);
+        using var exporter = OpenResolvedSource(resolved, cancellationToken);
+        var report = ReadReport(exporter, limits, cancellationToken);
+        if (identity != GetSourceIdentity(resolved))
+            throw new UserFacingException("The Blueprint source changed during inspection. Run the coverage inspection again.");
+        return report with { SourceIdentity = identity };
     }
 
     internal static void ValidateLimits(BlueprintRecoveryLimits limits)
     {
-        if (limits.MaxPackages is <= 0 or > MaxPackageLimit)
-            throw new UserFacingException($"The Blueprint package limit must be between 1 and {MaxPackageLimit}.");
+        if (limits.MaxPackages <= 0)
+            throw new UserFacingException("The Blueprint package limit must be positive.");
         if (limits.MaxInstructions is <= 0 or > MaxInstructionLimit)
             throw new UserFacingException($"The Blueprint instruction limit must be between 1 and {MaxInstructionLimit}.");
     }
 
-    internal static BulkExporter OpenSource(Options source, CancellationToken cancellationToken)
+    internal static Options ResolveSource(Options source, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (source.Game < EGame.GAME_UE4_0)
@@ -134,6 +146,24 @@ public static partial class BlueprintRecovery
         };
         Cli.Prepare(options);
         options.UsmapPath ??= Discovery.FindMappings(options.PaksDirectory, null);
+        return options;
+    }
+
+    internal static BulkExporter OpenSource(Options source, CancellationToken cancellationToken) =>
+        OpenResolvedSource(ResolveSource(source, cancellationToken), cancellationToken);
+
+    internal static string GetSourceIdentity(Options resolved) => BlueprintRecoveryCheckpoint.Fingerprint(new
+    {
+        Profile = ResumeJournal.CreateProfile(resolved),
+        resolved.PaksDirectory,
+        resolved.IncludeRegex,
+        resolved.ExcludeRegex,
+        resolved.AesKeys,
+        SelectedPaths = resolved.SelectedPaths?.Order(StringComparer.OrdinalIgnoreCase).ToArray()
+    });
+
+    internal static BulkExporter OpenResolvedSource(Options options, CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         Natives.Initialize(options);
         cancellationToken.ThrowIfCancellationRequested();
@@ -141,9 +171,9 @@ public static partial class BlueprintRecovery
     }
 
     internal static BlueprintRecoveryReport ReadReport(BulkExporter exporter, BlueprintRecoveryLimits limits,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string? checkpoints = null)
     {
-        var report = exporter.ReadBlueprints(limits, cancellationToken);
+        var report = exporter.ReadBlueprints(limits, cancellationToken, checkpoints);
         return report with { DependencyMap = BuildDependencyMap(report.Classes, cancellationToken) };
     }
 
@@ -166,17 +196,27 @@ public static partial class BlueprintRecovery
 
 public sealed partial class BulkExporter
 {
-    internal BlueprintRecoveryReport ReadBlueprints(BlueprintRecoveryLimits limits, CancellationToken cancellationToken)
+    internal BlueprintRecoveryReport ReadBlueprints(BlueprintRecoveryLimits limits, CancellationToken cancellationToken,
+        string? checkpoints = null)
     {
         Mount();
         _provider.ReadScriptData = true;
-        var files = SelectFiles(cancellationToken, allowEmpty: true).Where(file => file.IsUePackage).ToArray();
+        var files = SelectFiles(cancellationToken, allowEmpty: true, predicate: file => file.IsUePackage);
+        var locked = Containers.Where(container => container.IsLocked).ToArray();
+        var report = BlueprintRecoveryCheckpoint.Scan(files, limits, cancellationToken, ReadPackage, checkpoints);
+        if (locked.Length == 0) return report;
+
         var scan = new BlueprintRecoveryScan(limits, cancellationToken);
-        foreach (var file in files.Take(limits.MaxPackages))
+        scan.Include(report);
+        foreach (var container in locked)
+            scan.AddDiagnostic(container.Name, null, "Container remained locked and could not be searched.");
+        cancellationToken.ThrowIfCancellationRequested();
+        return scan.GetReport(files.Count) with { LockedContainers = locked.Length };
+
+        void ReadPackage(BlueprintRecoveryScan scan, GameFile file)
         {
-            cancellationToken.ThrowIfCancellationRequested();
             _provider.Files.FindPayloads(file, out var exportPayload, out _, out _);
-            if (!scan.CanReadPackage(file, exportPayload)) continue;
+            if (!scan.CanReadPackage(file, exportPayload)) return;
             try
             {
                 scan.ReadPackage(file.Path, _provider.LoadPackage(file));
@@ -186,12 +226,6 @@ public sealed partial class BulkExporter
                 scan.AddPackageFailure(file.Path, e);
             }
         }
-
-        var locked = Containers.Where(container => container.IsLocked).ToArray();
-        foreach (var container in locked)
-            scan.AddDiagnostic(container.Name, null, "Container remained locked and could not be searched.");
-        cancellationToken.ThrowIfCancellationRequested();
-        return scan.GetReport(files.Length) with { LockedContainers = locked.Length };
     }
 }
 
@@ -206,7 +240,7 @@ internal sealed partial class BlueprintRecoveryScan(BlueprintRecoveryLimits limi
     private const int MaxObjectDepth = 32;
     private readonly List<BlueprintRecoveryClass> _classes = [];
     private readonly List<BlueprintRecoveryDiagnostic> _diagnostics = [];
-    private int _inspected, _skipped, _failed, _instructions, _metadata, _diagnosticsOmitted;
+    private int _inspected, _skipped, _failed, _instructions, _packageInstructions, _metadata, _diagnosticsOmitted;
     private bool _instructionLimit, _metadataLimit;
 
     public bool CanReadPackage(GameFile file, GameFile? exportPayload)
@@ -221,6 +255,8 @@ internal sealed partial class BlueprintRecoveryScan(BlueprintRecoveryLimits limi
 
     public void ReadPackage(string path, IPackage package)
     {
+        _metadata = 0;
+        _packageInstructions = 0;
         if (package.ExportMapLength > MaxExportsPerPackage)
         {
             _skipped++;
@@ -289,11 +325,29 @@ internal sealed partial class BlueprintRecoveryScan(BlueprintRecoveryLimits limi
         var hasBlueprintParent = parent is not null && !parent.StartsWith("/Script/", StringComparison.OrdinalIgnoreCase);
         var defaults = LoadDefaults(generated, properties.Count > 0 || hasBlueprintParent, packagePath, path);
         var variables = new List<BlueprintRecoveryVariable>();
+        var userStructs = new Dictionary<string, BlueprintRecoveryUserStruct?>(StringComparer.OrdinalIgnoreCase);
         foreach (var property in properties)
         {
             var (value, status) = ReadDefault(property, defaults);
+            var typePath = property.TypeReference;
+            IReadOnlyDictionary<string, BlueprintRecoveryStructFieldValue>? structDefault = null;
+            if (property is { Dimension: 1, Type: "StructProperty", TypeObject: { } reference } &&
+                typePath is not null &&
+                !typePath.StartsWith("/Script/", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!userStructs.TryGetValue(typePath, out var userStruct))
+                {
+                    userStruct = ReadUserStruct(reference, packagePath, typePath);
+                    userStructs.Add(typePath, userStruct);
+                }
+                if (userStruct is not null) (structDefault, status) = ReadStructDefault(property, defaults, userStruct);
+            }
             variables.Add(new BlueprintRecoveryVariable(property.Name, property.Type, property.Flags.ToString(),
-                property.Dimension, value, status, property.Provenance) { TypeReference = property.TypeReference });
+                property.Dimension, value, status, property.Provenance)
+            {
+                TypeReference = typePath,
+                StructDefault = structDefault
+            });
         }
 
         var functions = new List<BlueprintRecoveryFunction>();
@@ -312,7 +366,8 @@ internal sealed partial class BlueprintRecoveryScan(BlueprintRecoveryLimits limi
             ComponentIssues = componentIssues,
             ComponentOverrides = componentOverrides,
             ComponentOverrideIssues = componentOverrideIssues,
-            InheritedDefaults = hasBlueprintParent ? ReadInheritedDefaults(defaults, properties) : []
+            InheritedDefaults = hasBlueprintParent ? ReadInheritedDefaults(defaults, properties) : [],
+            UserStructs = userStructs.Values.OfType<BlueprintRecoveryUserStruct>().ToArray()
         });
     }
 
@@ -327,7 +382,7 @@ internal sealed partial class BlueprintRecoveryScan(BlueprintRecoveryLimits limi
             if (!TakeMetadata()) { complete = false; return properties.Values; }
             var name = Clip(property.Name.Text);
             properties.TryAdd(name, new PropertyMetadata(name, property.GetType().Name[1..], property.PropertyFlags,
-                property.ArrayDim, "ChildProperties", ReadPropertyType(property)));
+                property.ArrayDim, "ChildProperties", ReadPropertyTypeObject(property)));
         }
 
         // UE4 releases before FProperty migrated property exports through the UField chain.
@@ -351,7 +406,7 @@ internal sealed partial class BlueprintRecoveryScan(BlueprintRecoveryLimits limi
                     {
                         var name = Clip(property.Name);
                         properties.TryAdd(name, new PropertyMetadata(name, property.GetType().Name[1..],
-                            property.PropertyFlags, property.ArrayDim, "LegacyChildren", ReadPropertyType(property)));
+                            property.PropertyFlags, property.ArrayDim, "LegacyChildren", ReadPropertyTypeObject(property)));
                     }
                     if (field is null) { complete = false; break; }
                     current = field.Next;
@@ -367,7 +422,7 @@ internal sealed partial class BlueprintRecoveryScan(BlueprintRecoveryLimits limi
         return properties.Values;
     }
 
-    private static string? ReadPropertyType(object property)
+    private static ResolvedObject? ReadPropertyTypeObject(object property)
     {
         var reference = property switch
         {
@@ -383,7 +438,7 @@ internal sealed partial class BlueprintRecoveryScan(BlueprintRecoveryLimits limi
             UEnumProperty field => field.Enum,
             _ => null
         };
-        try { return ObjectPath(reference?.ResolvedObject); }
+        try { return reference?.ResolvedObject; }
         catch (Exception error) when (IsReadFailure(error)) { return null; }
     }
 
@@ -421,6 +476,7 @@ internal sealed partial class BlueprintRecoveryScan(BlueprintRecoveryLimits limi
         if (defaults is null) return (null, BlueprintDefaultStatus.Unavailable);
         if (!defaults.TryGetValue(property.Name, out var tag)) return (null, BlueprintDefaultStatus.NotSerialized);
         var value = tag.Tag?.GenericValue;
+        if (value is FName name && property.Type == "NameProperty") value = name.Text;
         return IsScalar(value) ? (value, BlueprintDefaultStatus.Serialized) : (null, BlueprintDefaultStatus.UnsupportedType);
     }
 
@@ -457,7 +513,8 @@ internal sealed partial class BlueprintRecoveryScan(BlueprintRecoveryLimits limi
                 function.FunctionFlags.HasFlag(EFunctionFlags.FUNC_BlueprintPure), complete)
             {
                 LocalVariables = properties.Where(property => !property.Flags.HasFlag(EPropertyFlags.Parm))
-                    .Select(property => new BlueprintRecoveryLocal(property.Name, property.Type, property.Dimension)).ToArray(),
+                    .Select(property => new BlueprintRecoveryLocal(property.Name, property.Type, property.Dimension)
+                        { TypeReference = property.TypeReference }).ToArray(),
                 SuperFunction = ObjectPath(function.SuperStruct?.ResolvedObject ?? export?.Super),
                 EventGraphFunction = ObjectPath(function.EventGraphFunction?.ResolvedObject),
                 EventGraphCallOffset = function.EventGraphFunction is { IsNull: false } ? function.EventGraphCallOffset : null
@@ -498,6 +555,19 @@ internal sealed partial class BlueprintRecoveryScan(BlueprintRecoveryLimits limi
         else _diagnosticsOmitted++;
     }
 
+    public void Include(BlueprintRecoveryReport report)
+    {
+        _inspected += report.PackagesInspected;
+        _skipped += report.PackagesSkipped;
+        _failed += report.PackagesFailed;
+        _instructions += report.InstructionsReported;
+        _instructionLimit |= report.InstructionLimitReached;
+        _metadataLimit |= report.MetadataLimitReached;
+        _diagnosticsOmitted += report.DiagnosticsOmitted;
+        _classes.AddRange(report.Classes);
+        foreach (var item in report.Diagnostics) AddDiagnostic(item.PackagePath, item.ObjectPath, item.Message);
+    }
+
     public BlueprintRecoveryReport GetReport(int selected) => new(selected, _inspected, _skipped, _failed,
         _instructions, selected > limits.MaxPackages, _instructionLimit, _metadataLimit, _classes, _diagnostics, _diagnosticsOmitted);
 
@@ -518,7 +588,10 @@ internal sealed partial class BlueprintRecoveryScan(BlueprintRecoveryLimits limi
         // Use the same UE separators as CUE4Parse, with a cap on following nested outers.
         var names = new List<string>();
         for (; value is not null && names.Count < MaxObjectDepth; value = value.Outer)
-            names.Add(Clip(value.Name.Text));
+        {
+            var name = value.Name.Text;
+            names.Add(Clip(value is ResolvedPackageObject ? BlueprintRecovery.NormalizePackagePath(name) : name));
+        }
         if (value is not null) return null;
         names.Reverse();
         if (names.Count <= 2) return Clip(string.Join('.', names));
@@ -537,5 +610,15 @@ internal sealed partial class BlueprintRecoveryScan(BlueprintRecoveryLimits limi
     private static string Clip(string value) => value.Length <= MaxTextLength ? value : value[..(MaxTextLength - 1)] + "…";
 
     private readonly record struct PropertyMetadata(string Name, string Type, EPropertyFlags Flags,
-        int Dimension, string Provenance, string? TypeReference);
+        int Dimension, string Provenance, ResolvedObject? TypeObject)
+    {
+        public string? TypeReference
+        {
+            get
+            {
+                try { return ObjectPath(TypeObject); }
+                catch (Exception e) when (IsReadFailure(e)) { return null; }
+            }
+        }
+    }
 }

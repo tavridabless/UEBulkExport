@@ -268,6 +268,7 @@ public sealed class CliToArgumentsTests
         WriteRawMisc = false,
         ExportWorlds = false,
         ConvertAudio = false,
+        AudioFormat = AudioFormat.Ogg,
         WriteRawPackages = true,
         ExportMaterials = true,
         Resume = false,
@@ -283,6 +284,7 @@ public sealed class CliToArgumentsTests
         OodlePath = @"D:\bin\oo2core.dll",
         ZlibPath = @"D:\bin\zlib.dll",
         VgmStreamPath = @"D:\bin\vgmstream-cli.exe",
+        FFmpegPath = @"D:\bin\ffmpeg.exe",
         RetocPath = @"D:\bin\retoc.exe",
         DryRun = true,
         Verbose = true
@@ -321,6 +323,7 @@ public sealed class CliToArgumentsTests
         Assert.Equal(original.WriteRawMisc, parsed.WriteRawMisc);
         Assert.Equal(original.ExportWorlds, parsed.ExportWorlds);
         Assert.Equal(original.ConvertAudio, parsed.ConvertAudio);
+        Assert.Equal(original.AudioFormat, parsed.AudioFormat);
         Assert.Equal(original.WriteRawPackages, parsed.WriteRawPackages);
         Assert.Equal(original.ExportMaterials, parsed.ExportMaterials);
         Assert.Equal(original.Resume, parsed.Resume);
@@ -336,6 +339,7 @@ public sealed class CliToArgumentsTests
         Assert.Equal(original.OodlePath, parsed.OodlePath);
         Assert.Equal(original.ZlibPath, parsed.ZlibPath);
         Assert.Equal(original.VgmStreamPath, parsed.VgmStreamPath);
+        Assert.Equal(original.FFmpegPath, parsed.FFmpegPath);
         Assert.Equal(original.RetocPath, parsed.RetocPath);
         Assert.Equal(original.DryRun, parsed.DryRun);
         Assert.Equal(original.Verbose, parsed.Verbose);

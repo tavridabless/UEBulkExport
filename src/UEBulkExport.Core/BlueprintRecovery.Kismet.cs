@@ -45,12 +45,13 @@ internal sealed partial class BlueprintRecoveryScan
     private BlueprintRecoveryInstruction? ProjectInstruction(KismetExpression expression, int depth, ref bool complete)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (depth >= MaxExpressionDepth || _instructions >= limits.MaxInstructions)
+        if (depth >= MaxExpressionDepth || _packageInstructions >= limits.MaxInstructions)
         {
             _instructionLimit = true;
             complete = false;
             return null;
         }
+        _packageInstructions++;
         _instructions++;
 
         var operands = new List<BlueprintRecoveryInstruction>();
@@ -69,6 +70,7 @@ internal sealed partial class BlueprintRecoveryScan
         var property = expression switch
         {
             EX_VariableBase variable => variable.Variable,
+            EX_StructMemberContext context => context.Property,
             EX_LetValueOnPersistentFrame assignment => assignment.DestinationProperty,
             _ => null
         };

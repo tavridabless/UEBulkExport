@@ -106,7 +106,7 @@ public static partial class BlueprintRecovery
         IReadOnlyDictionary<string, BlueprintRecoveryParameter> bindings)
     {
         if (statement is not { Operands: [_, var right] }) return null;
-        if (bindings.Count == 0) return ReadInstancePropertyWrite(source, variables, statement, []);
+        if (ReadInstancePropertyWrite(source, variables, statement, []) is { } literal) return literal;
         if (right.ReferenceOwner != dispatcherPath || right.Reference is not { } name || !bindings.TryGetValue(name, out var input)) return null;
         var body = ReadInstancePropertyWrite(source, variables, statement, [input with { Name = name }]);
         return body is null ? null : body with { Parameter = input.Name };

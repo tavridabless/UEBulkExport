@@ -187,8 +187,43 @@ public sealed class BlueprintViewModelTests
         Assert.Equal("UnrealEditor-Cmd.exe", received?.Editor);
         Assert.Equal("Chosen", received?.Output);
         Assert.Equal(Loc.Instance.Format("Blueprint.ProjectRecovery.Partial", projectPath), model.StatusText);
+        Assert.Same(result, model.RecoveryResult);
+        Assert.True(model.HasRecoveredProject);
+        Assert.True(model.HasRecoveryResult);
         Assert.False(model.IsBusy);
         Assert.True(model.HasReport);
+    }
+
+    [Fact]
+    public async Task Resuming_a_dump_uses_the_selected_source_and_format_without_running_another_scan()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var model = new BlueprintViewModel([DefaultProfile], () => new Options { FFmpegPath = "ffmpeg.exe" },
+            (_, _) => throw new InvalidOperationException("Resume must not run UI analysis."))
+        {
+            PaksPath = "Source",
+            PickResumePathsAsync = () => Task.FromResult<(string, string)?>(("UnrealEditor-Cmd.exe", "Recovery"))
+        };
+        model.RecoveryAudioFormat = model.RecoveryAudioFormats.Single(option => option.Format == AudioFormat.Ogg);
+        var result = new BlueprintProjectRecoveryResult("Recovery", null,
+            new BlueprintBatchReconstructionResult(0, 0, 0, 0, 0, 0, 0, false), true);
+        model.ResumeProjectAsync = (source, editor, workspace, _) =>
+        {
+            Assert.Equal("Source", source.PaksDirectory);
+            Assert.Equal(AudioFormat.Ogg, source.AudioFormat);
+            Assert.Equal("ffmpeg.exe", source.FFmpegPath);
+            Assert.Equal("UnrealEditor-Cmd.exe", editor);
+            Assert.Equal("Recovery", workspace);
+            return Task.FromResult(result);
+        };
+
+        Assert.True(model.ResumeProjectCommand.CanExecute(null));
+        await model.ResumeProjectCommand.ExecuteAsync(null);
+
+        Assert.Same(result, model.RecoveryResult);
+        Assert.True(model.HasRecoveryResult);
+        Assert.False(model.HasRecoveredProject);
+        Assert.False(model.HasReport);
     }
 
     [Fact]

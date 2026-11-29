@@ -63,6 +63,49 @@ public sealed class BlueprintBatchTests
     }
 
     [Fact]
+    public void Plans_preserve_same_named_blueprints_across_package_folders_and_mounts()
+    {
+        var parent = Class("/Game/01-Characters/Base/BP_Actor.BP_Actor_C", "BP_Actor_C");
+        var child = Class("/Game/01-Characters/Child/BP_Actor.BP_Actor_C", "BP_Actor_C") with { Parent = parent.Path };
+        var plugin = Class("/CharactersPlugin/01-Characters/Base/BP_Actor.BP_Actor_C", "BP_Actor_C");
+        var report = Report(child, parent, plugin);
+        var expected = new[] { "Game/01-Characters/Base/BP_Actor", "Game/01-Characters/Child/BP_Actor" };
+
+        var linked = BlueprintRecovery.CreateLinkedReconstruction(report.Classes, child.Path);
+        Assert.Equal(expected, linked.Blueprints.Select(item => item.DestinationAsset));
+        Assert.Equal(parent.Path, linked.Blueprints[1].ParentClass);
+
+        using var temp = new TempDir();
+        var planPath = temp.File("batch.json");
+        Assert.False(BlueprintRecovery.WriteBatchReconstruction(report, planPath).HasGaps);
+        using var json = JsonDocument.Parse(File.ReadAllText(planPath));
+        Assert.Equal(["CharactersPlugin/01-Characters/Base", "Game/01-Characters/Base", "Game/01-Characters/Child"],
+            json.RootElement.GetProperty("blueprints").EnumerateArray().Select(item => item.GetProperty("destinationFolder").GetString()));
+    }
+
+    [Theory]
+    [InlineData("Sample/Content/Characters/BP_Actor", "/Game/Characters/BP_Actor")]
+    [InlineData("Engine/Content/Tutorial/BP_Actor", "/Engine/Tutorial/BP_Actor")]
+    [InlineData("Sample/Plugins/Features/Actors/Content/Blueprints/BP_Actor", "/Actors/Blueprints/BP_Actor")]
+    [InlineData("/Game/Content/Blueprints/BP_Actor", "/Game/Content/Blueprints/BP_Actor")]
+    public void Packages_resolve_to_the_virtual_mount_from_legacy_and_iostore_paths(string source, string expected) =>
+        Assert.Equal(expected, BlueprintRecovery.NormalizePackagePath(source));
+
+    [Theory]
+    [InlineData("/Game/../Outside.BP_Actor_C")]
+    [InlineData("/Game/Maps//Outside.BP_Actor_C")]
+    [InlineData("/Game/C:\\Temp/Outside.BP_Actor_C")]
+    public void Unusable_package_folders_are_reported(string path)
+    {
+        var source = Class(path, "BP_Actor_C");
+        var plan = BlueprintRecovery.CreateBatchReconstruction(Report(source));
+
+        Assert.Empty(plan.Blueprints);
+        Assert.Equal(BlueprintBatchExclusion.UnrestorableClass, Assert.Single(plan.Coverage!.ExcludedClasses).Reason);
+        Assert.Throws<UserFacingException>(() => BlueprintRecovery.CreateReconstruction(source));
+    }
+
+    [Fact]
     public void Excluded_and_unresolved_parent_classes_do_not_leave_a_partial_inheritance_chain()
     {
         var parent = Class("/Game/Parent.BP_Base_C", "BP_Base_C");
@@ -131,7 +174,7 @@ public sealed class BlueprintBatchTests
     }
 
     [Fact]
-    public void Duplicate_names_exclude_both_classes_and_make_the_linked_call_a_stub()
+    public void Duplicate_destination_paths_exclude_both_classes_and_make_the_linked_call_a_stub()
     {
         var (caller, library) = LinkedClasses();
         var collision = library with { Path = "/Game/Other.BFL_Target_C", Name = "bfl_target_C" };

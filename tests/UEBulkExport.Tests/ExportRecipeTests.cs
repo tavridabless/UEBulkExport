@@ -14,12 +14,13 @@ public sealed class ExportRecipeTests
         var path = Path.Combine(temp.Path, "export.recipe.json");
         var key = "0x" + new string('A', 64);
         var localPaths = new[] { "local-source", "local-output", "local-map", "local-oodle", "local-zlib",
-            "local-retoc", "local-vgmstream", "local-selection" };
+            "local-retoc", "local-vgmstream", "local-selection", "local-ffmpeg" };
         var options = new Options
         {
             PaksDirectory = localPaths[0], OutputDirectory = localPaths[1], UsmapPath = localPaths[2],
             OodlePath = localPaths[3], ZlibPath = localPaths[4], RetocPath = localPaths[5],
             VgmStreamPath = localPaths[6], PathsFile = localPaths[7], AesKeys = [key], DryRun = true,
+            FFmpegPath = localPaths[8], AudioFormat = AudioFormat.Mp3,
             Mode = ExportMode.Full, Game = EGame.GAME_UE5_4, Threads = 3, MaxInFlightBytes = 123456789,
             IncludeRegex = "^Game/Content/", ExcludeRegex = @"\.umap$", WriteRawPackages = true,
             WriteRawMisc = false, WriteJson = false, ExportMaterials = true, ConvertAudio = false,
@@ -47,6 +48,7 @@ public sealed class ExportRecipeTests
         Assert.Equal(options.WriteRawPackages, saved.WriteRawPackages);
         Assert.Equal(options.WriteRawMisc, saved.WriteRawMisc);
         Assert.Equal(options.ConvertAudio, saved.ConvertAudio);
+        Assert.Equal(options.AudioFormat, saved.AudioFormat);
         Assert.Equal(options.Resume, saved.Resume);
         Assert.Equal(["Game/Content/Model.uasset", "Game/Other.bin"], saved.SelectedPaths);
         Assert.Empty(saved.PaksDirectory);

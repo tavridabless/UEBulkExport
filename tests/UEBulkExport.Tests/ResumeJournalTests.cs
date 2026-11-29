@@ -131,6 +131,23 @@ public sealed class ResumeJournalTests
         Assert.Contains("asset.uasset", ResumeJournal.Load(path, options.OutputDirectory, "new"));
     }
 
+    [Fact]
+    public void Audio_format_changes_cannot_reuse_full_export_checkpoints()
+    {
+        using var temp = new TempDir();
+        var options = OptionsFor(temp);
+        options.Mode = ExportMode.Full;
+        var wav = ResumeJournal.CreateProfile(options);
+        options.AudioFormat = AudioFormat.Mp3;
+        var mp3 = ResumeJournal.CreateProfile(options);
+        options.AudioFormat = AudioFormat.Ogg;
+        var ogg = ResumeJournal.CreateProfile(options);
+
+        Assert.NotEqual(wav, mp3);
+        Assert.NotEqual(mp3, ogg);
+        Assert.NotEqual(wav, ogg);
+    }
+
     [Theory]
     [InlineData("null")]
     [InlineData("{\"Path\":null,\"Length\":1}")]

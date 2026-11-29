@@ -32,13 +32,20 @@ public static class Cli
     /// <summary>Turns the raw argument list into an <see cref="Options"/> without validating or resolving anything.</summary>
     public static Options ParseArguments(string[] args) => ParseArguments(args, allowInformationalCommands: false)!;
 
-    private static Options? ParseArguments(string[] args, bool allowInformationalCommands)
+    internal static Options ParseArguments(string[] args, IReadOnlySet<string> allowedOptions) =>
+        ParseArguments(args, allowInformationalCommands: false, allowedOptions)!;
+
+    private static Options? ParseArguments(string[] args, bool allowInformationalCommands,
+        IReadOnlySet<string>? allowedOptions = null)
     {
         var o = new Options();
 
         for (var i = 0; i < args.Length; i++)
         {
             var a = args[i];
+            if (allowedOptions is not null && !allowedOptions.Contains(a))
+                throw new UserFacingException($"Unsupported option '{a}' for this command.");
+
             string Next(string name) =>
                 i + 1 < args.Length ? args[++i] : throw new UserFacingException($"{name} needs a value.");
 
@@ -56,6 +63,9 @@ public static class Cli
                 case "--oodle": o.OodlePath = Next(a); break;
                 case "--zlib": o.ZlibPath = Next(a); break;
                 case "--vgmstream": o.VgmStreamPath = Next(a); break;
+                case "--ffmpeg": o.FFmpegPath = Next(a); break;
+                case "--cri-hca-key-file": o.CriHcaKeyPath = Next(a); break;
+                case "--radadec": o.RadAudioDecoderPath = Next(a); break;
                 case "--retoc": o.RetocPath = Next(a); break;
                 case "--game": o.Game = ParseGame(Next(a)); break;
                 case "--platform": o.Platform = ParseEnum<ETexturePlatform>(Next(a), a); break;
@@ -71,6 +81,7 @@ public static class Cli
                 case "--no-raw-misc": o.WriteRawMisc = false; break;
                 case "--no-worlds": o.ExportWorlds = false; break;
                 case "--no-audio-convert": o.ConvertAudio = false; break;
+                case "--dump-failed-raw": o.DumpFailedAudioRaw = true; break;
                 case "--raw-packages": o.WriteRawPackages = true; break;
                 case "--materials": o.ExportMaterials = true; break;
                 case "--overwrite": o.Resume = false; break;
@@ -79,6 +90,7 @@ public static class Cli
                 case "--mesh": o.MeshFormat = ParseMesh(Next(a)); break;
                 case "--anim": o.AnimFormatOverride = ParseAnim(Next(a)); break;
                 case "--texture": o.TextureFormat = ParseEnum<ETextureFormat>(Next(a), a); break;
+                case "--audio": o.AudioFormat = ParseEnum<AudioFormat>(Next(a), a); break;
                 case "--quality": o.MeshQuality = ParseEnum<EMeshQuality>(Next(a), a); break;
                 case "--nanite": o.NaniteMeshFormat = ParseEnum<ENaniteMeshFormat>(Next(a), a); break;
                 case "--sockets": o.SocketFormat = ParseEnum<ESocketFormat>(Next(a), a); break;
@@ -122,6 +134,15 @@ public static class Cli
 
         if (o.VgmStreamPath is not null && !File.Exists(o.VgmStreamPath))
             throw new UserFacingException($"vgmstream not found: {o.VgmStreamPath}");
+
+        if (o.FFmpegPath is not null && !File.Exists(o.FFmpegPath))
+            throw new UserFacingException($"FFmpeg not found: {o.FFmpegPath}");
+
+        if (o.CriHcaKeyPath is not null)
+            _ = CriHcaKeyFile.Read(o.CriHcaKeyPath);
+
+        if (o.RadAudioDecoderPath is not null && !File.Exists(o.RadAudioDecoderPath))
+            throw new UserFacingException($"RAD Audio decoder not found: {o.RadAudioDecoderPath}");
 
         if (o.RetocPath is not null && !File.Exists(o.RetocPath))
             throw new UserFacingException($"retoc not found: {o.RetocPath}");
@@ -266,6 +287,8 @@ public static class Cli
         Flag("--no-raw-misc", !o.WriteRawMisc);
         Flag("--no-worlds", !o.ExportWorlds);
         Flag("--no-audio-convert", !o.ConvertAudio);
+        if (o.AudioFormat != AudioFormat.Wav) Add("--audio", o.AudioFormat.ToString().ToLowerInvariant());
+        Flag("--dump-failed-raw", o.DumpFailedAudioRaw);
         Flag("--raw-packages", o.WriteRawPackages);
         Flag("--materials", o.ExportMaterials);
         Flag("--overwrite", !o.Resume);
@@ -283,6 +306,9 @@ public static class Cli
         Add("--oodle", o.OodlePath);
         Add("--zlib", o.ZlibPath);
         Add("--vgmstream", o.VgmStreamPath);
+        Add("--ffmpeg", o.FFmpegPath);
+        Add("--cri-hca-key-file", o.CriHcaKeyPath);
+        Add("--radadec", o.RadAudioDecoderPath);
         Add("--retoc", o.RetocPath);
 
         Flag("--dry-run", o.DryRun);

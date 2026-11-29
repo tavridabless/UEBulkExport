@@ -19,6 +19,7 @@ public sealed record BlueprintClassRow(BlueprintRecoveryClass Source, IReadOnlyL
 {
     public string Name => Source.Name;
     public string Path => Source.Path;
+    public string PackagePath => Source.PackagePath;
     public override string ToString() => Name;
 }
 
@@ -29,6 +30,7 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
     private readonly Func<Options, CancellationToken, BlueprintRecoveryReport> _inspect;
     private CancellationTokenSource? _operation;
     private BlueprintRecoveryReport? _report;
+    private BlueprintBatchReconstructionResult? _reconstructionCoverage;
     private Options? _inspectedSource;
     private bool _disposed;
     private string? _oodlePath;
@@ -71,6 +73,10 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
     public bool HasDiagnostics => Diagnostics.Count > 0;
     public string Summary => _report is { } report ? L.Format("Blueprint.Summary", report.PackagesInspected,
         report.PackagesSelected, report.Classes.Count, report.InstructionsReported) : "";
+    public string ReconstructionCoverage => _reconstructionCoverage is { } coverage
+        ? L.Format("Blueprint.Coverage.Estimate", coverage.ClassesIncluded, coverage.ClassesInspected, coverage.ClassesExcluded,
+            coverage.FunctionsReconstructed, coverage.FunctionsStubbed, coverage.FunctionsOmitted, coverage.EventsReconstructed)
+        : "";
     public string CoverageWarning => _report is { } report ? CoverageOf(report) : "";
     public bool HasCoverageWarning => CoverageWarning.Length > 0;
     public IReadOnlyList<string> DetailValues { get; private set; } = [];
@@ -91,6 +97,7 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
         _readExportSource = readExportSource;
         _inspect = inspect ?? ((source, ct) => BlueprintRecovery.Inspect(source, cancellationToken: ct));
         _game = games[0];
+        _recoveryAudioFormat = RecoveryAudioFormats[0];
     }
 
     /// <summary>Copies the current source profile into this workspace without starting an analysis.</summary>
@@ -146,19 +153,21 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
         try
         {
             var options = BuildOptions();
-            var (result, classes, diagnostics, dependencyIndex) = await Task.Run(() =>
+            var (result, coverage, classes, diagnostics, dependencyIndex) = await Task.Run(() =>
             {
                 var report = _inspect(options, cancellation.Token);
+                var coverage = BlueprintRecovery.AssessReconstruction(report, cancellation.Token);
                 var rows = report.Classes.Select(type => FormatClass(type, cancellation.Token)).ToArray();
                 var messages = report.Diagnostics.Select(diagnostic =>
                     $"{diagnostic.ObjectPath ?? diagnostic.PackagePath}\n{diagnostic.Message}").ToArray();
                 var links = report.DependencyMap.Edges.ToLookup(edge => edge.Source, DependencyPaths);
-                return (report, rows, messages, links);
+                return (report, coverage, rows, messages, links);
             }, cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
             if (_disposed) return;
 
             _report = result;
+            _reconstructionCoverage = coverage;
             _inspectedSource = options;
             _dependencyIndex = dependencyIndex;
             Search = "";
@@ -346,7 +355,9 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
     private void ClearReport()
     {
         _report = null;
+        _reconstructionCoverage = null;
         _inspectedSource = null;
+        RecoveryResult = null;
         _dependencyIndex = null;
         SelectedClass = null;
         Classes = [];
@@ -363,6 +374,7 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasReport));
         OnPropertyChanged(nameof(HasClasses));
         OnPropertyChanged(nameof(Summary));
+        OnPropertyChanged(nameof(ReconstructionCoverage));
         OnPropertyChanged(nameof(CoverageWarning));
         OnPropertyChanged(nameof(HasCoverageWarning));
         OnPropertyChanged(nameof(CanSave));
@@ -388,7 +400,9 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
         PackagePath = "";
         ClearReport();
         OnPropertyChanged(nameof(CanAnalyze));
+        OnPropertyChanged(nameof(CanResumeProject));
         AnalyzeCommand.NotifyCanExecuteChanged();
+        ResumeProjectCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnPackagePathChanged(string value) => ClearReport();
@@ -428,11 +442,13 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(CanEdit));
         OnPropertyChanged(nameof(CanAnalyze));
+        OnPropertyChanged(nameof(CanResumeProject));
         OnPropertyChanged(nameof(CanCancel));
         OnPropertyChanged(nameof(CanSave));
         OnPropertyChanged(nameof(CanSaveReconstruction));
         OnPropertyChanged(nameof(CanRecoverProject));
         AnalyzeCommand.NotifyCanExecuteChanged();
+        ResumeProjectCommand.NotifyCanExecuteChanged();
         CancelCommand.NotifyCanExecuteChanged();
         SaveReportCommand.NotifyCanExecuteChanged();
         SaveReconstructionCommand.NotifyCanExecuteChanged();

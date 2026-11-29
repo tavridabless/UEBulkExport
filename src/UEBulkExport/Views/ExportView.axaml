@@ -330,6 +330,7 @@
                     <CheckBox IsChecked="{Binding SkipAssets}" Content="{loc:Tr Opt.NoAssets}" IsEnabled="{Binding IsFullMode}" />
                     <CheckBox IsChecked="{Binding SkipRawMisc}" Content="{loc:Tr Opt.NoRawMisc}" IsEnabled="{Binding IsFullMode}" />
                     <CheckBox IsChecked="{Binding SkipAudioConvert}" Content="{loc:Tr Opt.NoAudioConvert}" IsEnabled="{Binding IsFullMode}" />
+                    <CheckBox IsChecked="{Binding DumpFailedAudioRaw}" Content="{loc:Tr Opt.DumpFailedAudioRaw}" IsEnabled="{Binding IsFullMode}" />
                     <CheckBox IsChecked="{Binding AllMips}" Content="{loc:Tr Opt.AllMips}" IsEnabled="{Binding IsFullMode}" />
                     <CheckBox IsChecked="{Binding SkipMorphs}" Content="{loc:Tr Opt.NoMorphs}" IsEnabled="{Binding IsFullMode}" />
                   </StackPanel>
@@ -371,6 +372,11 @@
                     <TextBlock Classes="Label" Text="{loc:Tr Fmt.Platform}" />
                     <ComboBox ItemsSource="{Binding Platforms}" SelectedItem="{Binding Platform}" />
                   </StackPanel>
+                  <StackPanel Grid.Row="2" Grid.Column="1" IsEnabled="{Binding !SkipAudioConvert}">
+                    <TextBlock Classes="Label" Text="{loc:Tr Opt.AudioFormat}" />
+                    <ComboBox ItemsSource="{Binding AudioFormats}" SelectedItem="{Binding SelectedAudioFormat}"
+                              ToolTip.Tip="{loc:Tr Tools.FFmpeg.Hint}" />
+                  </StackPanel>
                 </Grid>
               </StackPanel>
             </Expander>
@@ -408,6 +414,24 @@
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                   <TextBox Text="{Binding VgmStreamPath}" Watermark="{loc:Tr Common.Optional}" ToolTip.Tip="{loc:Tr Tools.Vgmstream.Hint}" />
                   <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseVgmStreamCommand}" />
+                </Grid>
+
+                <TextBlock Classes="Label" Text="{loc:Tr Tools.FFmpeg}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <TextBox Text="{Binding FFmpegPath}" Watermark="{loc:Tr Common.Auto}" ToolTip.Tip="{loc:Tr Tools.FFmpeg.Hint}" />
+                  <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseFFmpegCommand}" />
+                </Grid>
+                <TextBlock Classes="Label" Text="{loc:Tr Tools.RadAudioDecoder}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <TextBox Text="{Binding RadAudioDecoderPath}" Watermark="{loc:Tr Common.Auto}"
+                           ToolTip.Tip="{loc:Tr Tools.RadAudioDecoder.Hint}" />
+                  <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseRadAudioDecoderCommand}" />
+                </Grid>
+                <TextBlock Classes="Label" Text="{loc:Tr Tools.CriHcaKey}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <TextBox Text="{Binding CriHcaKeyPath}" Watermark="{loc:Tr Common.Optional}"
+                           ToolTip.Tip="{loc:Tr Tools.CriHcaKey.Hint}" />
+                  <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseCriHcaKeyCommand}" />
                 </Grid>
               </StackPanel>
             </Expander>

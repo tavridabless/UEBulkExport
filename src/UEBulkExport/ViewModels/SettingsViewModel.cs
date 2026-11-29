@@ -31,6 +31,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _oodlePath;
     [ObservableProperty] private string _zlibPath;
     [ObservableProperty] private string _vgmStreamPath;
+    [ObservableProperty] private string _fFmpegPath;
 
     public string SettingsFile => AppSettings.FilePath;
     public int MaxThreads => Math.Max(1, Environment.ProcessorCount * 2);
@@ -56,6 +57,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _oodlePath = settings.OodlePath;
         _zlibPath = settings.ZlibPath;
         _vgmStreamPath = settings.VgmStreamPath;
+        _fFmpegPath = settings.FFmpegPath;
     }
 
     partial void OnLanguageChanged(LanguageInfo value)
@@ -81,6 +83,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnOodlePathChanged(string value) { _settings.OodlePath = value; _settings.Save(); }
     partial void OnZlibPathChanged(string value) { _settings.ZlibPath = value; _settings.Save(); }
     partial void OnVgmStreamPathChanged(string value) { _settings.VgmStreamPath = value; _settings.Save(); }
+    partial void OnFFmpegPathChanged(string value) { _settings.FFmpegPath = value; _settings.Save(); }
 
     [RelayCommand]
     private async Task BrowseRetoc() => RetocPath = await DialogService.PickExecutableAsync(RetocPath) ?? RetocPath;
@@ -93,6 +96,9 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [RelayCommand]
     private async Task BrowseVgmStream() => VgmStreamPath = await DialogService.PickExecutableAsync(VgmStreamPath) ?? VgmStreamPath;
+
+    [RelayCommand]
+    private async Task BrowseFFmpeg() => FFmpegPath = await DialogService.PickExecutableAsync(FFmpegPath) ?? FFmpegPath;
 
     [RelayCommand]
     private void OpenSettingsFolder() => ShellHelper.OpenFolder(Path.GetDirectoryName(AppSettings.FilePath)!);
@@ -124,7 +130,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _settings.LastPaksPath = "";
         _settings.LastOutputPath = "";
         _settings.LastGame = "";
-        _settings.RetocPath = _settings.OodlePath = _settings.ZlibPath = _settings.VgmStreamPath = "";
+        _settings.RetocPath = _settings.OodlePath = _settings.ZlibPath = _settings.VgmStreamPath = _settings.FFmpegPath = "";
         _settings.Recent.Clear();
         _settings.EnabledPlugins.Clear();
         _settings.Save();
@@ -136,7 +142,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         TransparencyEnabled = fresh.TransparencyEnabled;
         NotificationsEnabled = fresh.NotificationsEnabled;
         DefaultThreads = fresh.DefaultThreads;
-        RetocPath = OodlePath = ZlibPath = VgmStreamPath = "";
+        RetocPath = OodlePath = ZlibPath = VgmStreamPath = FFmpegPath = "";
 
         SettingsReset?.Invoke();
     }

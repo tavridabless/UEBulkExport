@@ -41,6 +41,7 @@ public sealed class AppSettings
     public string OodlePath { get; set; } = "";
     public string ZlibPath { get; set; } = "";
     public string VgmStreamPath { get; set; } = "";
+    public string FFmpegPath { get; set; } = "";
 
     public string ConversionSourcePath { get; set; } = "";
     public string ConversionSourceVersion { get; set; } = "4.27";

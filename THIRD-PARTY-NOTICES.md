@@ -13,6 +13,7 @@ are, where they come from, how they reach your machine, and under what terms.
 | [ICSharpCode.Decompiler](https://github.com/icsharpcode/ILSpy) | 11.2.0.10050 | MIT | Reconstructs editable C# from local managed IL |
 | [SixLabors.ImageSharp](https://github.com/SixLabors/ImageSharp) | 3.2.0 | Six Labors Split License 1.0 | Transitive image encoder used by CUE4Parse-Conversion, pinned to a security update |
 | [Newtonsoft.Json](https://github.com/JamesNK/Newtonsoft.Json) | 13.0.4 | MIT | JSON serialisation, required by CUE4Parse |
+| [VGAudio](https://github.com/Thealexbarney/VGAudio) | 2.2.1 | MIT | Validates the supplied CRI HCA key against encrypted audio frames |
 | [Avalonia](https://github.com/AvaloniaUI/Avalonia) | 11.3.22 | MIT | UI toolkit for the desktop window (`UEBulkExport.exe` only) |
 | [Avalonia.Themes.Fluent](https://github.com/AvaloniaUI/Avalonia) | 11.3.22 | MIT | Fluent control theme for the window |
 | [Avalonia.Fonts.Inter](https://github.com/AvaloniaUI/Avalonia) | 11.3.22 | MIT; the bundled [Inter](https://github.com/rsms/inter) font is OFL-1.1 | Default UI font for the window |

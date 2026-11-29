@@ -46,6 +46,11 @@ public static partial class BlueprintRecovery
     public static BlueprintBatchReconstructionResult WriteBatchReconstruction(BlueprintRecoveryReport report, string path,
         CancellationToken cancellationToken = default) => WriteBatchPlan(report, path, cancellationToken).Coverage!.Summary;
 
+    /// <summary>Evaluates the same reconstruction coverage as a dump without writing files.</summary>
+    public static BlueprintBatchReconstructionResult AssessReconstruction(BlueprintRecoveryReport report,
+        CancellationToken cancellationToken = default) =>
+        CreateBatchReconstruction(report, cancellationToken).Coverage!.Summary;
+
     internal static BlueprintLinkedReconstructionPlan WriteBatchPlan(BlueprintRecoveryReport report, string path,
         CancellationToken cancellationToken)
     {
@@ -61,7 +66,7 @@ public static partial class BlueprintRecovery
     {
         cancellationToken.ThrowIfCancellationRequested();
         var unique = IndexClasses(report.Classes);
-        var candidates = new List<(BlueprintRecoveryClass Source, string Name)>();
+        var candidates = new List<(BlueprintRecoveryClass Source, string DestinationAsset)>();
         var excluded = new List<BlueprintBatchExcludedClass>();
         foreach (var item in report.Classes)
         {
@@ -72,19 +77,19 @@ public static partial class BlueprintRecovery
                 Exclude(item, BlueprintBatchExclusion.IncompleteMetadata, "The generated class metadata is incomplete.");
             else if (item.Parent != FunctionLibraryParent && FindActorAncestors(item, unique) is null)
                 Exclude(item, BlueprintBatchExclusion.UnsupportedParent, "The supported Actor parent chain is incomplete or unresolved.");
-            else if (!IsIdentifier(ReconstructionName(item)))
-                Exclude(item, BlueprintBatchExclusion.UnrestorableClass, "The Blueprint name cannot be recreated.");
-            else candidates.Add((item, ReconstructionName(item)));
+            else if (!IsIdentifier(ReconstructionName(item)) || GetReconstructionFolder(item.Path) is not { } folder)
+                Exclude(item, BlueprintBatchExclusion.UnrestorableClass, "The Blueprint name or package folder cannot be recreated.");
+            else candidates.Add((item, $"{folder}/{ReconstructionName(item)}"));
         }
 
-        var collisions = candidates.GroupBy(candidate => candidate.Name, BlueprintPathComparer)
+        var collisions = candidates.GroupBy(candidate => candidate.DestinationAsset, BlueprintPathComparer)
             .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(BlueprintPathComparer);
         var restorable = new Dictionary<string, BlueprintRecoveryClass>(BlueprintPathComparer);
-        foreach (var (source, name) in candidates)
+        foreach (var (source, destinationAsset) in candidates)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (collisions.Contains(name))
-                Exclude(source, BlueprintBatchExclusion.DuplicateDestinationName, $"Several classes would create the asset {name} in the same folder.");
+            if (collisions.Contains(destinationAsset))
+                Exclude(source, BlueprintBatchExclusion.DuplicateDestinationName, $"Several classes would create the asset {destinationAsset}.");
             else restorable.Add(source.Path, source);
         }
         foreach (var item in restorable.Values.ToArray())
@@ -177,7 +182,7 @@ public static partial class BlueprintRecovery
         var ordered = new List<BlueprintReconstructionPlan>();
         var visited = new HashSet<string>(BlueprintPathComparer);
         var visiting = new HashSet<string>(BlueprintPathComparer);
-        var names = new HashSet<string>(BlueprintPathComparer);
+        var destinations = new HashSet<string>(BlueprintPathComparer);
         Visit(root);
         return new BlueprintLinkedReconstructionPlan(2, ordered);
 
@@ -191,8 +196,8 @@ public static partial class BlueprintRecovery
                 throw new UserFacingException($"The linked Blueprint plan exceeds {MaxLinkedBlueprints} classes.");
 
             var plan = CreateReconstruction(item, classesByPath);
-            if (!names.Add(plan.Name))
-                throw new UserFacingException($"Several linked classes would use the same output asset name ({plan.Name}).",
+            if (!destinations.Add(plan.DestinationAsset))
+                throw new UserFacingException($"Several linked classes would use the same output asset ({plan.DestinationAsset}).",
                     "Restore the classes individually to separate folders.");
             foreach (var dependency in PlanDependencies(plan).Order(BlueprintPathComparer))
                 Visit(classesByPath[dependency]);
@@ -220,8 +225,16 @@ public static partial class BlueprintRecovery
                 required: item.MetadataComplete && IsIdentifier(ReconstructionName(item)) &&
                     FindActorAncestors(item, classesByPath) is { Count: > 0 });
             foreach (var component in item.Components)
+            {
                 if (component.StaticMesh is { } mesh)
                     Add(item.Path, mesh, BlueprintDependencyKind.Asset, member: component.Name);
+                if (component.Skeletal is { } skeletal)
+                {
+                    Add(item.Path, skeletal.Mesh, BlueprintDependencyKind.Asset, member: component.Name);
+                    if (skeletal.Playback is { } playback)
+                        Add(item.Path, playback.Animation, BlueprintDependencyKind.Asset, member: component.Name);
+                }
+            }
             foreach (var component in item.ComponentOverrides)
                 if (component.StaticMesh is { } overrideMesh)
                     Add(item.Path, overrideMesh, BlueprintDependencyKind.Asset, member: component.Name);
@@ -300,7 +313,8 @@ public static partial class BlueprintRecovery
             .ToDictionary(group => group.Key, group => group.Single(), BlueprintPathComparer);
 
     private static IEnumerable<string> PlanDependencies(BlueprintReconstructionPlan plan) =>
-        plan.Functions.SelectMany(function => function.Inputs.Concat(function.Outputs).Select(pin => pin.TypeReference)
+        plan.Functions.SelectMany(function => function.Inputs.Concat(function.Outputs)
+            .Where(pin => pin.Type == "object").Select(pin => pin.TypeReference)
             .Append(function.Body.TargetClass))
             .Append(plan.ParentClass is ActorParent or FunctionLibraryParent ? null : plan.ParentClass)
             .OfType<string>().Distinct(BlueprintPathComparer);

@@ -8,6 +8,8 @@ public sealed class BlueprintMaterialRecoveryTests
     [InlineData("BaseColor", "baseColor")]
     [InlineData("Base_Color_Texture", "baseColor")]
     [InlineData("Normal Map", "normal")]
+    [InlineData("Emissive Map", "emissive")]
+    [InlineData("Specular Texture", "specular")]
     [InlineData("ORM", null)]
     [InlineData("Roughness Detail", null)]
     public void Texture_role_is_inferred_only_from_explicit_supported_names(string name, string? expected) =>
@@ -19,7 +21,9 @@ public sealed class BlueprintMaterialRecoveryTests
         Assert.Equal("roughness", BulkExporter.MaterialSignalChannel("Roughness", BulkExporter.MaterialSignalKind.Scalar));
         Assert.Equal("baseColor", BulkExporter.MaterialSignalChannel("BaseColor", BulkExporter.MaterialSignalKind.Color));
         Assert.Null(BulkExporter.MaterialSignalChannel("Roughness", BulkExporter.MaterialSignalKind.Color));
-        Assert.Null(BulkExporter.MaterialSignalChannel("Specular", BulkExporter.MaterialSignalKind.Texture));
+        Assert.Equal("emissive", BulkExporter.MaterialSignalChannel("Emissive Color", BulkExporter.MaterialSignalKind.Color));
+        Assert.Equal("occlusion", BulkExporter.MaterialSignalChannel("Ambient Occlusion", BulkExporter.MaterialSignalKind.Scalar));
+        Assert.Null(BulkExporter.MaterialSignalChannel("Emissive Strength", BulkExporter.MaterialSignalKind.Scalar));
     }
 
     [Fact]

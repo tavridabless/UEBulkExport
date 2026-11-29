@@ -23,8 +23,9 @@ public static partial class BlueprintRecovery
             ?? throw new UserFacingException("The Blueprint has no complete supported Actor parent chain in this plan.",
                 "Scan the parent classes and use a linked or batch plan.");
         var name = ReconstructionName(source);
-        if (!IsIdentifier(name) || !source.MetadataComplete)
-            throw new UserFacingException("The Blueprint metadata is incomplete or its name cannot be recreated.",
+        var folder = GetReconstructionFolder(source.Path);
+        if (!IsIdentifier(name) || folder is null || !source.MetadataComplete)
+            throw new UserFacingException("The Blueprint metadata is incomplete or its name or package folder cannot be recreated.",
                 "Narrow the source filter and use a report to inspect the available data.");
 
         var variables = new List<BlueprintReconstructionVariable>();
@@ -35,19 +36,34 @@ public static partial class BlueprintRecovery
         var members = new HashSet<string>(inheritedMembers, StringComparer.OrdinalIgnoreCase);
         var overrides = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var components = ProjectComponents(source, members, omissions);
+        var structs = new Dictionary<string, BlueprintReconstructionStruct>(StringComparer.Ordinal);
         foreach (var variable in source.Variables)
         {
             if (IsComponentVariable(source, variable) || IsCompilerEventFrame(variable)) continue;
             var type = GetReconstructionType(variable.Type);
-            if (isLibrary || variable.ArrayDimension != 1 || type is null || !IsIdentifier(variable.Name) || !members.Add(variable.Name))
+            var structure = type is null ? FindUserStruct(source, variable) : null;
+            if (isLibrary || variable.ArrayDimension != 1 || type is null && structure is null ||
+                !IsIdentifier(variable.Name) || !members.Add(variable.Name))
             {
                 omissions.Add($"Variable {variable.Name}: unsupported name or type {variable.Type}.");
                 continue;
             }
-            var defaultValue = GetReconstructionDefault(variable, type);
+            if (structure is not null)
+            {
+                if (!structs.ContainsKey(structure.Path))
+                {
+                    var structPlan = ProjectUserStruct(structure);
+                    structs.Add(structure.Path, structPlan);
+                    foreach (var field in structPlan.Fields.Where(field => field.DefaultValue is null))
+                        omissions.Add($"Struct {structure.Path}.{field.Name}: original default value could not be carried into the plan.");
+                }
+                variables.Add(PlanUserStructVariable(variable, structure, omissions));
+                continue;
+            }
+            var defaultValue = GetReconstructionDefault(variable, type!);
             if (defaultValue is null)
                 omissions.Add($"Variable {variable.Name}: original default value could not be carried into the plan.");
-            variables.Add(new BlueprintReconstructionVariable(variable.Name, type, defaultValue));
+            variables.Add(new BlueprintReconstructionVariable(variable.Name, type!, defaultValue));
         }
 
         var events = new List<BlueprintReconstructionEvent>();
@@ -110,18 +126,24 @@ public static partial class BlueprintRecovery
                 omissions.Add($"Function {function.Name}: unsupported body for a Blueprint override.");
                 continue;
             }
-            if (parameters.Any(parameter => GetReconstructionType(parameter.Type) is null &&
-                                            (body.Kind != "instance-call-return" || parameter.Name != body.Receiver)) ||
+            var usesIntPoint = body.Kind == IntPointSubtractBody;
+            var usesUserStruct = body.Kind == UserStructSubtractBody;
+            if ((!usesIntPoint && !usesUserStruct && parameters.Any(parameter => GetReconstructionType(parameter.Type) is null &&
+                                             (body.Kind != "instance-call-return" || parameter.Name != body.Receiver))) ||
                 !(overrideClass is null ? members : overrides).Add(function.Name))
             {
                 omissions.Add($"Function {function.Name}: unsupported or incomplete signature.");
                 continue;
             }
+            BlueprintReconstructionPin FunctionPin(BlueprintRecoveryParameter parameter) => parameter.Name == body.Receiver
+                ? new BlueprintReconstructionPin(parameter.Name, "object", body.TargetClass)
+                : usesIntPoint ? new BlueprintReconstructionPin(parameter.Name, "intpoint")
+                : usesUserStruct ? new BlueprintReconstructionPin(parameter.Name, UserStructPinType, parameter.TypeReference)
+                : ToPin(parameter);
             var inputs = parameters.Where(parameter => parameter.Direction == BlueprintParameterDirection.Input)
-                .Select(parameter => parameter.Name == body.Receiver
-                    ? new BlueprintReconstructionPin(parameter.Name, "object", body.TargetClass) : ToPin(parameter)).ToArray();
+                .Select(FunctionPin).ToArray();
             var outputs = parameters.Where(parameter => parameter.Direction is BlueprintParameterDirection.Output or BlueprintParameterDirection.Return)
-                .Select(ToPin).ToArray();
+                .Select(FunctionPin).ToArray();
             functions.Add(new BlueprintReconstructionFunction(function.Name, inputs, outputs, function.Pure, body)
             {
                 OverrideClass = overrideClass
@@ -132,12 +154,50 @@ public static partial class BlueprintRecovery
         var inheritedDefaults = PlanInheritedDefaults(source, ancestors, omissions);
         return new BlueprintReconstructionPlan(1, source.Path, name, parentClass, variables, functions, omissions)
         {
+            DestinationFolder = folder,
             Components = components.Count > 0 ? components : null,
             ComponentOverrides = componentOverrides.Count > 0 ? componentOverrides : null,
             Events = events.Count > 0 ? events : null,
             InheritedDefaults = inheritedDefaults.Count > 0 ? inheritedDefaults : null,
+            Structs = structs.Count > 0 ? structs.Values.ToArray() : null,
             RecreatedCompilerFunctions = recreatedDispatchers
         };
+    }
+
+    private static string? GetReconstructionFolder(string classPath)
+    {
+        var objectSeparator = classPath.LastIndexOf('.');
+        if (objectSeparator <= classPath.LastIndexOf('/') + 1 || objectSeparator == classPath.Length - 1 || classPath.Contains(':'))
+            return null;
+
+        // The mount plus the source directories distinguish game and plugin packages.
+        var packagePath = NormalizePackagePath(classPath[..objectSeparator]);
+        var separator = packagePath.LastIndexOf('/');
+        if (separator <= 0) return null;
+        var folder = packagePath[1..separator];
+        const string invalidPackageChars = "\\:*?\"<>|' ,.&!~@#";
+        return folder.Split('/').All(part => part.Length > 0 &&
+            part.All(character => !char.IsControl(character) && !invalidPackageChars.Contains(character))) ? folder : null;
+    }
+
+    internal static string NormalizePackagePath(string path)
+    {
+        if (path.StartsWith('/')) return path;
+        var parts = path.Split('/');
+        // CUE4Parse legacy packages use the archive entry name. IoStore and Unreal
+        // imports already carry the virtual mount path.
+        if (parts.Length >= 3 && parts[1].Equals("Content", StringComparison.OrdinalIgnoreCase))
+        {
+            var mount = parts[0].Equals("Engine", StringComparison.OrdinalIgnoreCase) ? "Engine" : "Game";
+            return $"/{mount}/{string.Join('/', parts.AsSpan(2))}";
+        }
+        if (parts.Length >= 5 && parts[1].Equals("Plugins", StringComparison.OrdinalIgnoreCase))
+        {
+            var content = Array.FindIndex(parts, 3, part => part.Equals("Content", StringComparison.OrdinalIgnoreCase));
+            if (content >= 3 && content < parts.Length - 1)
+                return $"/{parts[content - 1]}/{string.Join('/', parts.AsSpan(content + 1))}";
+        }
+        return '/' + path;
     }
 
     private static BlueprintReconstructionBody InferBody(BlueprintRecoveryClass source, IReadOnlyList<BlueprintReconstructionVariable> variables,
@@ -146,6 +206,9 @@ public static partial class BlueprintRecovery
     {
         if (GetConstantReturn(function, parameters) is { } constant) return new BlueprintReconstructionBody("constant-return", constant, null);
         if (GetParameterReturn(function, parameters) is { } parameter) return new BlueprintReconstructionBody("parameter-return", null, null, parameter);
+        if (GetIntegerSubtractBody(function, parameters) is { } arithmetic) return arithmetic;
+        if (GetIntPointSubtractBody(function, parameters) is { } point) return point;
+        if (GetUserStructSubtractBody(source, variables, function, parameters) is { } statefulStruct) return statefulStruct;
         if (GetConditionalReturn(function) is { } branch)
             return new BlueprintReconstructionBody("conditional-return", null, null, Condition: branch.Condition,
                 WhenTrue: branch.WhenTrue, WhenFalse: branch.WhenFalse);
@@ -269,6 +332,10 @@ public static partial class BlueprintRecovery
     }
 
     private static bool TryReadInputAndReturn(IReadOnlyList<BlueprintRecoveryParameter> parameters, out BlueprintRecoveryParameter input,
+        out BlueprintRecoveryParameter output) =>
+        TryReadValueInputAndReturn(parameters, out input, out output) && GetReconstructionType(output.Type) is not null;
+
+    private static bool TryReadValueInputAndReturn(IReadOnlyList<BlueprintRecoveryParameter> parameters, out BlueprintRecoveryParameter input,
         out BlueprintRecoveryParameter output)
     {
         input = null!;
@@ -276,7 +343,8 @@ public static partial class BlueprintRecovery
         if (parameters.Count != 2) return false;
         var argument = parameters.FirstOrDefault(parameter => parameter.Direction == BlueprintParameterDirection.Input);
         var result = parameters.FirstOrDefault(parameter => parameter.Direction == BlueprintParameterDirection.Return);
-        if (argument is not { ArrayDimension: 1 } || result is null || !IsReturnParameter(result) ||
+        if (argument is not { ArrayDimension: 1 } ||
+            result is not { Name: "ReturnValue", ArrayDimension: 1, Direction: BlueprintParameterDirection.Return } ||
             argument.Name.Equals(result.Name, StringComparison.OrdinalIgnoreCase)) return false;
         input = argument;
         output = result;
@@ -321,8 +389,18 @@ public static partial class BlueprintRecovery
         expression.Reference == outputName;
 
     private static bool IsLiteral(BlueprintRecoveryInstruction expression, string type) =>
-        expression.Operands.Count == 0 && MatchesType(expression.Value, type) && expression.Opcode is nameof(EExprToken.EX_True) or nameof(EExprToken.EX_False)
-            or nameof(EExprToken.EX_IntConst) or nameof(EExprToken.EX_IntConstByte) or nameof(EExprToken.EX_IntZero) or nameof(EExprToken.EX_IntOne);
+        expression.Operands.Count == 0 && MatchesType(expression.Value, type) && (type switch
+        {
+            "bool" => expression.Opcode is nameof(EExprToken.EX_True) or nameof(EExprToken.EX_False),
+            "int" => expression.Opcode is nameof(EExprToken.EX_IntConst) or nameof(EExprToken.EX_IntConstByte)
+                or nameof(EExprToken.EX_IntZero) or nameof(EExprToken.EX_IntOne),
+            "int64" => expression.Opcode == nameof(EExprToken.EX_Int64Const),
+            "float" => expression.Opcode == nameof(EExprToken.EX_FloatConst),
+            "double" => expression.Opcode == nameof(EExprToken.EX_DoubleConst),
+            "string" => expression.Opcode is nameof(EExprToken.EX_StringConst) or nameof(EExprToken.EX_UnicodeStringConst),
+            "name" => expression.Opcode == nameof(EExprToken.EX_NameConst),
+            _ => false
+        });
 
     private static BlueprintReconstructionPin ToPin(BlueprintRecoveryParameter parameter) =>
         new(parameter.Name, GetReconstructionType(parameter.Type)!);
@@ -357,11 +435,25 @@ public static partial class BlueprintRecovery
     {
         "BoolProperty" => "bool",
         "IntProperty" => "int",
+        "Int64Property" => "int64",
+        "FloatProperty" => "float",
+        "DoubleProperty" => "double",
+        "StrProperty" => "string",
+        "NameProperty" => "name",
         _ => null
     };
 
-    private static bool MatchesType(object? value, string type) =>
-        (type == "bool" && value is bool) || (type == "int" && value is int);
+    private static bool MatchesType(object? value, string type) => type switch
+    {
+        "bool" => value is bool,
+        "int" => value is int,
+        "int64" => value is long,
+        "float" => value is float single && float.IsFinite(single),
+        "double" => value is double precision && double.IsFinite(precision),
+        "string" => value is string text && !text.Contains('\0'),
+        "name" => value is string { Length: < 1024 } name && !name.Contains('\0'),
+        _ => false
+    };
 
     private static bool IsCompilerEventFrame(BlueprintRecoveryVariable variable) =>
         variable is { Name: "UberGraphFrame", Type: "StructProperty", ArrayDimension: 1,
@@ -380,7 +472,17 @@ public static partial class BlueprintRecovery
             !flags.HasFlag(EPropertyFlags.Edit | EPropertyFlags.BlueprintVisible) ||
             (flags & (EPropertyFlags.Transient | EPropertyFlags.Config | EPropertyFlags.Net | EPropertyFlags.RepNotify)) != 0)
             return null;
-        return type == "bool" ? (object)false : 0;
+        return type switch
+        {
+            "bool" => false,
+            "int" => 0,
+            "int64" => 0L,
+            "float" => 0f,
+            "double" => 0d,
+            "string" => "",
+            "name" => "None",
+            _ => null
+        };
     }
 }
 
@@ -389,6 +491,10 @@ internal sealed record BlueprintReconstructionPlan(int SchemaVersion, string Sou
     IReadOnlyList<string> Omissions)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DestinationFolder { get; init; }
+    [JsonIgnore]
+    public string DestinationAsset => DestinationFolder is null ? Name : $"{DestinationFolder}/{Name}";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<BlueprintReconstructionComponent>? Components { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<BlueprintReconstructionComponentOverride>? ComponentOverrides { get; init; }
@@ -396,11 +502,14 @@ internal sealed record BlueprintReconstructionPlan(int SchemaVersion, string Sou
     public IReadOnlyList<BlueprintReconstructionEvent>? Events { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<BlueprintRecoveryInheritedDefault>? InheritedDefaults { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<BlueprintReconstructionStruct>? Structs { get; init; }
     [JsonIgnore]
     public int RecreatedCompilerFunctions { get; init; }
 }
 internal sealed record BlueprintReconstructionVariable(string Name, string Type,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] object? DefaultValue);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] object? DefaultValue,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TypeReference = null);
 internal sealed record BlueprintReconstructionPin(string Name, string Type,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TypeReference = null);
 internal sealed record BlueprintReconstructionFunction(string Name, IReadOnlyList<BlueprintReconstructionPin> Inputs,
@@ -422,5 +531,6 @@ internal sealed record BlueprintReconstructionBody(string Kind,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TargetFunction = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<BlueprintReconstructionArgument>? Arguments = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Property = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Receiver = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Receiver = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Member = null);
 internal sealed record BlueprintReconstructionArgument(string Parameter);

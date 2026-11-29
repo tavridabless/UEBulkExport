@@ -48,7 +48,6 @@ public static class Natives
         {
             SetUpDetex(searchDirs);
             SetUpCUE4ParseNatives(searchDirs, options);
-            Audio.Initialize(options, searchDirs);
         }
     }
 

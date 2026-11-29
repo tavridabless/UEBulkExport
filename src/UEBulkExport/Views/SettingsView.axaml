@@ -116,6 +116,12 @@
             <TextBox Text="{Binding VgmStreamPath}" Watermark="{loc:Tr Common.Optional}" />
             <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseVgmStreamCommand}" />
           </Grid>
+
+          <TextBlock Classes="Label" Text="{loc:Tr Tools.FFmpeg}" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBox Text="{Binding FFmpegPath}" Watermark="{loc:Tr Common.Auto}" ToolTip.Tip="{loc:Tr Tools.FFmpeg.Hint}" />
+            <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseFFmpegCommand}" />
+          </Grid>
         </StackPanel>
       </Border>
 
