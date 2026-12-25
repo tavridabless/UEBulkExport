@@ -17,6 +17,13 @@
 
 </div>
 
+> [!CAUTION]
+> **Неофициальная копия UEBulkExport и подозрение на вредоносное ПО**
+>
+> Репозиторий `https://github.com/Sniiper0/ue-bulk-export-tool` выдаёт себя за версию UEBulkExport и не связан с этим проектом. Размещённые там файлы могут содержать инфостилер, вредоносную программу для кражи данных. Не скачивайте и не запускайте файлы из этого репозитория. Пользуйтесь [официальными релизами UEBulkExport](https://github.com/tavridabless/UEBulkExport/releases). Большое число звёзд не подтверждает подлинность проекта, а звёзды у копии могли быть накручены.
+>
+> Если вы встретите эту копию, пожалуйста, [пожалуйтесь в поддержку GitHub](https://support.github.com/contact/report-abuse?category=report-abuse&report=other&report_type=unspecified). Укажите, что репозиторий выдаёт себя за UEBulkExport и подозревается в распространении вредоносного ПО.
+
 <p align="center">
   <img src="docs/images/readme-hero.webp" alt="UEBulkExport превращает контейнеры Unreal в упорядоченное дерево ассетов" width="980">
 </p>

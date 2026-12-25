@@ -17,6 +17,13 @@
 
 </div>
 
+> [!CAUTION]
+> **Unofficial copy of UEBulkExport and suspected malware**
+>
+> The repository `https://github.com/Sniiper0/ue-bulk-export-tool` presents itself as a version of UEBulkExport and has no affiliation with this project. Its downloads may contain information-stealing malware (an infostealer). Do not download or run files from that repository. Use the [official UEBulkExport releases](https://github.com/tavridabless/UEBulkExport/releases). A high star count does not establish authenticity, and the stars on the copy may have been artificially inflated.
+>
+> If you come across the copy, please [report it to GitHub Support](https://support.github.com/contact/report-abuse?category=report-abuse&report=other&report_type=unspecified) for project impersonation and suspected malware distribution.
+
 <p align="center">
   <img src="docs/images/readme-hero.webp" alt="UEBulkExport turns Unreal containers into an organised asset tree" width="980">
 </p>
