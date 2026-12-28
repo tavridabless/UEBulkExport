@@ -221,7 +221,9 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
 
     // ---------------------------------------------------------------- run state
 
-    [ObservableProperty] private RunState _state = RunState.Idle;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowFeedback))]
+    private RunState _state = RunState.Idle;
     [ObservableProperty] private double _progressFraction;
     [ObservableProperty] private bool _progressIndeterminate;
     [ObservableProperty] private string _progressProcessed = "";
@@ -267,6 +269,7 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
     public bool CanCancel => State is RunState.Scanning or RunState.Running or RunState.Preparing;
     public bool HasError => !string.IsNullOrEmpty(ErrorHeadline);
     public bool HasSummary => Summary.Count > 0;
+    public bool ShowFeedback => State is RunState.Done or RunState.DoneWithErrors;
     public bool ShowProgress => IsRunning;
     public bool ShowReadiness => !IsRunning;
     public bool HasRecent => Recent.Count > 0;
@@ -1099,6 +1102,9 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
 
     [RelayCommand]
     private void OpenLog() => ShellHelper.OpenFile(LogPath);
+
+    [RelayCommand]
+    private void OpenFeedback() => ShellHelper.OpenUrl(AboutViewModel.DiscussionsUrl);
 
     [RelayCommand]
     private void ApplyRecent(RecentGame? game)

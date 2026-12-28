@@ -17,6 +17,8 @@
 
 </div>
 
+**Official links** · [Source code](https://github.com/tavridabless/UEBulkExport) · [Downloads and SHA-256 checksums](https://github.com/tavridabless/UEBulkExport/releases) · [Game compatibility](https://github.com/tavridabless/UEBulkExport/discussions/categories/general) · [Feature ideas](https://github.com/tavridabless/UEBulkExport/discussions/categories/ideas)
+
 > [!CAUTION]
 > **Unofficial copy of UEBulkExport and suspected malware**
 >
@@ -27,6 +29,16 @@
 <p align="center">
   <img src="docs/images/readme-hero.webp" alt="UEBulkExport turns Unreal containers into an organised asset tree" width="980">
 </p>
+
+## UEBulkExport 3.0.0 in action
+
+**MP3 and OGG export.** On the Export page, select **Converted files**, open **Advanced options → Export options**, and choose **MP3** or **OGG** under **Audio format**. The app uses FFmpeg from PATH or the executable selected under **Helper tools**.
+
+![The v3.0.0 Formats section with MP3 selected](docs/images/v3-audio-mp3.jpg)
+
+**Blueprint recovery coverage.** In **Blueprints**, choose a container and click **Assess coverage** to see which classes and functions can be recovered, which need stubs, and the decoded instructions. This report is from a small demo Blueprint cooked in Unreal Engine 5.8.
+
+![Coverage and decoded instructions for the demo Blueprint](docs/images/v3-blueprint-coverage.jpg)
 
 ---
 

@@ -338,6 +338,7 @@
   "Export.FailedSelection.Action": "Выбрать файлы с ошибками ({0:N0})",
   "Export.FailedSelection.Hint": "Ограничивает следующий экспорт этими исходными файлами. Текущие параметры и фильтры применяются.",
   "Export.OpenLog": "Открыть файл журнала",
+  "Export.OpenFeedback": "Проблемы с игрой или идея для приложения?",
   "Export.Ready.NoSource": "Выберите игру для экспорта.",
   "Export.Ready.NoOutput": "Выберите, куда сохранить результат.",
   "Export.Ready.ScanFailed": "Не удалось прочитать игру: {0}",

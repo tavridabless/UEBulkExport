@@ -1,0 +1,52 @@
+title: "[Compatibility] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### Game Compatibility Report / Отчёт о совместимости игры
+
+        Share what works or fails with a particular game. English and Russian are welcome.
+        Расскажите, что работает или ломается в конкретной игре. Можно писать по-русски.
+  - type: input
+    id: game
+    attributes:
+      label: Game and build / Игра и номер сборки
+      description: Include the platform or storefront when relevant.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: UEBulkExport, OS and Unreal Engine versions / Версии UEBulkExport, ОС и Unreal Engine
+      description: Include the engine version shown on the Export page, if known.
+    validations:
+      required: true
+  - type: dropdown
+    id: affected
+    attributes:
+      label: Areas tested / Что проверяли
+      multiple: true
+      options:
+        - Mounting containers / Открытие контейнеров
+        - Mappings (.usmap)
+        - Audio / Звук
+        - Meshes and textures / Модели и текстуры
+        - Animation (including ACL) / Анимации (в том числе ACL)
+        - Blueprints or scripts / Blueprints или скрипты
+        - Build comparison / Сравнение сборок
+        - Other / Другое
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Steps and result / Шаги и результат
+      description: Include the export mode, settings that mattered, and what worked or failed.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Debug details / Данные для диагностики
+      description: Paste a few relevant log or errors.csv lines. Remove keys, local paths and personal data. Keep game files private.
+      render: text

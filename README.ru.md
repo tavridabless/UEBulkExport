@@ -17,6 +17,8 @@
 
 </div>
 
+**Официальные ссылки** · [Исходный код](https://github.com/tavridabless/UEBulkExport) · [Загрузки и контрольные суммы SHA-256](https://github.com/tavridabless/UEBulkExport/releases) · [Совместимость игр](https://github.com/tavridabless/UEBulkExport/discussions/categories/general) · [Идеи](https://github.com/tavridabless/UEBulkExport/discussions/categories/ideas)
+
 > [!CAUTION]
 > **Неофициальная копия UEBulkExport и подозрение на вредоносное ПО**
 >
@@ -27,6 +29,16 @@
 <p align="center">
   <img src="docs/images/readme-hero.webp" alt="UEBulkExport превращает контейнеры Unreal в упорядоченное дерево ассетов" width="980">
 </p>
+
+## Что нового в UEBulkExport 3.0.0
+
+**Экспорт в MP3 и OGG.** На вкладке экспорта выберите **Готовые файлы**, откройте параметры экспорта и установите формат аудио **MP3** или **OGG**. Приложение берёт FFmpeg из PATH или по пути, указанному в разделе вспомогательных инструментов.
+
+![Форматы экспорта в v3.0.0 с выбранным MP3](docs/images/v3-audio-mp3.jpg)
+
+**Отчёт Blueprint Recovery.** На вкладке **Блюпринты** выберите контейнер и нажмите **Оценить покрытие**. Отчёт показывает, какие классы и функции можно восстановить, где будут заглушки и какие инструкции удалось прочитать. На скриншоте демонстрационный Blueprint, собранный в Unreal Engine 5.8.
+
+![Оценка покрытия и инструкции демонстрационного Blueprint](docs/images/v3-blueprint-coverage.jpg)
 
 ---
 

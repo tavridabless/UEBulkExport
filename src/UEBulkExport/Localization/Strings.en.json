@@ -338,6 +338,7 @@
   "Export.FailedSelection.Action": "Select failed files ({0:N0})",
   "Export.FailedSelection.Hint": "Limit the next export to these input files. Current options and filters still apply.",
   "Export.OpenLog": "Open log file",
+  "Export.OpenFeedback": "Game compatibility or feature ideas?",
   "Export.Ready.NoSource": "Choose the game to export.",
   "Export.Ready.NoOutput": "Choose where to save the result.",
   "Export.Ready.ScanFailed": "The game could not be read: {0}",
