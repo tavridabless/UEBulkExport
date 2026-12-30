@@ -14,10 +14,37 @@ public sealed partial class MigrateView : UserControl
         InitializeComponent();
         DataContextChanged += (_, _) =>
         {
-            if (_viewModel is not null) _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            if (_viewModel is not null)
+            {
+                _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+                _viewModel.FocusFieldRequested -= FocusField;
+            }
             _viewModel = DataContext as MigrateViewModel;
-            if (_viewModel is not null) _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+            if (_viewModel is not null)
+            {
+                _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+                _viewModel.FocusFieldRequested += FocusField;
+            }
         };
+    }
+
+    private void FocusField(MigrateField field)
+    {
+        Control input = field switch
+        {
+            MigrateField.Project => ProjectPathBox,
+            MigrateField.Destination => DestinationBox,
+            MigrateField.Editor => EditorBox,
+            MigrateField.Mappings => MappingsBox,
+            MigrateField.UModel => UModelBox,
+            _ => SourcePathBox
+        };
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (TopLevel.GetTopLevel(input) is null || !input.IsEffectivelyVisible) return;
+            input.BringIntoView();
+            input.Focus();
+        }, DispatcherPriority.Background);
     }
 
     /// <summary>The outcome lands below the form, so bring it into view when it appears.</summary>
@@ -30,11 +57,8 @@ public sealed partial class MigrateView : UserControl
             case nameof(MigrateViewModel.HasPreflight) when _viewModel.HasPreflight:
                 Dispatcher.UIThread.Post(() => PreflightCard.BringIntoView(), DispatcherPriority.Background);
                 break;
-            case nameof(MigrateViewModel.HasSummary) when _viewModel.HasSummary:
-                Dispatcher.UIThread.Post(() => SummaryCard.BringIntoView(), DispatcherPriority.Background);
-                break;
-            case nameof(MigrateViewModel.HasError) when _viewModel.HasError:
-                Dispatcher.UIThread.Post(() => ErrorCard.BringIntoView(), DispatcherPriority.Background);
+            case nameof(MigrateViewModel.HasOutcome) when _viewModel.HasOutcome:
+                Dispatcher.UIThread.Post(() => OutcomeCard.BringIntoView(), DispatcherPriority.Background);
                 break;
         }
     }

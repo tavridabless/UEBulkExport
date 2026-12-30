@@ -13,15 +13,6 @@
           <TextBlock Classes="PageSubtitle" Text="{loc:Tr Plugins.Subtitle}" />
         </StackPanel>
 
-        <Border Classes="Card" Background="{DynamicResource Brush.Field}"
-                BorderBrush="{DynamicResource Brush.Warning}">
-          <StackPanel>
-            <TextBlock Text="{loc:Tr Plugins.Trust.Title}" FontWeight="SemiBold"
-                       Foreground="{DynamicResource Brush.Warning}" />
-            <TextBlock Classes="Hint" Text="{loc:Tr Plugins.Trust.Hint}" />
-          </StackPanel>
-        </Border>
-
         <Border Classes="Card">
           <StackPanel Spacing="10">
             <TextBlock Classes="CardTitle" Text="{loc:Tr Plugins.Folders}" />
@@ -38,6 +29,11 @@
                          TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
               <Button Grid.Column="2" Content="{loc:Tr Common.OpenFolder}" Command="{Binding OpenApplicationFolderCommand}" />
             </Grid>
+            <StackPanel Spacing="4">
+              <TextBlock Text="{loc:Tr Plugins.Trust.Title}" FontWeight="SemiBold"
+                         Foreground="{DynamicResource Brush.WarningText}" />
+              <TextBlock Classes="Hint" Text="{loc:Tr Plugins.Trust.Hint}" TextWrapping="Wrap" />
+            </StackPanel>
           </StackPanel>
         </Border>
 

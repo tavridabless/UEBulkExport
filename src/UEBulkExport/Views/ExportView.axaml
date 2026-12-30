@@ -20,21 +20,7 @@
       <Grid Width="{Binding $parent[ScrollViewer].Viewport.Width}">
       <StackPanel Margin="28,24,28,16" Spacing="14" MaxWidth="980" HorizontalAlignment="Stretch">
 
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-          <TextBlock Classes="PageTitle" Text="{loc:Tr Export.Title}" VerticalAlignment="Center" />
-          <Button Grid.Column="1" Content="{loc:Tr Export.Recipe.Menu}" IsEnabled="{Binding CanRun}">
-            <Button.Flyout>
-              <MenuFlyout>
-                <MenuItem Header="{loc:Tr Export.Recipe.Load}" Command="{Binding LoadRecipeCommand}"
-                          AutomationProperties.AutomationId="LoadRecipe" />
-                <MenuItem Header="{loc:Tr Export.Recipe.Save}" Command="{Binding SaveRecipeCommand}"
-                          AutomationProperties.AutomationId="SaveRecipe" />
-              </MenuFlyout>
-            </Button.Flyout>
-          </Button>
-        </Grid>
-        <TextBlock Classes="Hint" Text="{Binding RecipeStatus}" TextWrapping="Wrap"
-                   IsVisible="{Binding RecipeStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <TextBlock Classes="PageTitle" Text="{loc:Tr Export.Title}" />
 
         <!-- Recent games -->
         <Expander Header="{loc:Tr Recent.Title}" IsVisible="{Binding HasRecent}">
@@ -71,31 +57,38 @@
         </ItemsControl>
         </Expander>
 
-        <Border x:Name="SelectionCard" Classes="Card" IsVisible="{Binding HasSelection}"
+        <Border x:Name="SelectionCard" Classes="Card" IsVisible="{Binding ShowSelectionCard}" IsEnabled="{Binding !IsRunning}"
                 Padding="20,14" BorderBrush="{DynamicResource Brush.Accent}">
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
             <StackPanel Grid.Column="0">
               <TextBlock Classes="CardTitle" Text="{loc:Tr Export.Selection.Title}" FontSize="14" />
+              <TextBlock Classes="Hint" Text="{Binding SelectionContext}" TextWrapping="Wrap"
+                         IsVisible="{Binding SelectionContext, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
               <TextBlock Classes="Hint" Text="{Binding SelectionText}" TextWrapping="Wrap" />
+              <TextBlock Classes="Hint" Text="{Binding SelectionFilters}" TextWrapping="Wrap"
+                         IsVisible="{Binding HasSelectionFilters}" />
+              <Button Classes="Link" Content="{loc:Tr Export.Selection.BackToBrowser}" Command="{Binding OpenBrowserCommand}"
+                      IsVisible="{Binding HasStaleBrowserSelection}" />
             </StackPanel>
             <Button Grid.Column="1" Content="{loc:Tr Export.Selection.Clear}" Command="{Binding ClearSelectionCommand}" VerticalAlignment="Center" />
           </Grid>
         </Border>
 
         <!-- Source -->
-        <Border Classes="Card">
+        <Border Classes="Card" IsEnabled="{Binding !IsRunning}">
           <StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,10">
               <TextBlock Classes="CardTitle" Text="{loc:Tr Export.Source.Title}" />
               <Border Classes="Help" ToolTip.Tip="{loc:Tr Export.Source.Help}"><TextBlock /></Border>
             </StackPanel>
             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-              <TextBox Grid.Column="0" AutomationProperties.AutomationId="PaksPath" Text="{Binding PaksPath}"
+              <TextBox x:Name="SourcePathBox" Grid.Column="0" AutomationProperties.AutomationId="PaksPath" Text="{Binding PaksPath}"
                        AutomationProperties.Name="{loc:Tr Export.Source.Title}"
                        AutomationProperties.HelpText="{loc:Tr Export.Source.Help}"
                        Watermark="{loc:Tr Export.Paks.Placeholder}" />
-              <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFolder}" Command="{Binding BrowsePaksFolderCommand}" />
-              <Button Grid.Column="2" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowsePaksFileCommand}" />
+              <Button Grid.Column="1" Classes.Primary="{Binding !HasSource}"
+                      Content="{loc:Tr Export.Source.Folder}" Command="{Binding BrowsePaksFolderCommand}" />
+              <Button Grid.Column="2" Content="{loc:Tr Export.Source.File}" Command="{Binding BrowsePaksFileCommand}" />
             </Grid>
 
             <!-- What the program found -->
@@ -140,7 +133,7 @@
                 <TextBlock Classes="Label" Text="{loc:Tr Export.Game.Label}" />
                 <Border Classes="Help" ToolTip.Tip="{loc:Tr Export.Game.Help}" Margin="0,5,0,0"><TextBlock /></Border>
               </StackPanel>
-              <ComboBox ItemsSource="{Binding Games}" SelectedItem="{Binding SelectedGame}" MaxDropDownHeight="360"
+              <ComboBox x:Name="EngineBox" ItemsSource="{Binding Games}" SelectedItem="{Binding SelectedGame}" MaxDropDownHeight="360"
                         AutomationProperties.Name="{loc:Tr Export.Game.Label}"
                         MaxWidth="360" HorizontalAlignment="Left" />
             </StackPanel>
@@ -152,7 +145,7 @@
                 <Border Classes="Help" ToolTip.Tip="{loc:Tr Export.Aes.Help}" Margin="0,5,0,0"><TextBlock /></Border>
               </StackPanel>
               <TextBlock Classes="Warning" Text="{Binding AesPrompt}" IsVisible="{Binding HasAesPrompt}" Margin="0,0,0,6" />
-              <TextBox Classes="Mono" Text="{Binding AesText}" AcceptsReturn="True" MinHeight="64" MaxHeight="120"
+              <TextBox x:Name="AesBox" Classes="Mono" Text="{Binding AesText}" AcceptsReturn="True" MinHeight="64" MaxHeight="120"
                        AutomationProperties.Name="{loc:Tr Export.Aes.Label}"
                        AutomationProperties.HelpText="{loc:Tr Export.Aes.Help}"
                        Watermark="0x0123456789ABCDEF…" TextWrapping="NoWrap" />
@@ -161,10 +154,10 @@
         </Border>
 
         <!-- Result -->
-        <Border Classes="Card">
+        <Border Classes="Card" IsEnabled="{Binding !IsRunning}">
           <StackPanel>
             <TextBlock Classes="CardTitle" Text="{loc:Tr Export.Mode.Title}" Margin="0,0,0,12" />
-            <Grid ColumnDefinitions="210,*" ColumnSpacing="14">
+            <Grid ColumnDefinitions="250,*" ColumnSpacing="14">
               <ComboBox ItemsSource="{Binding Modes}" SelectedItem="{Binding SelectedMode}"
                         AutomationProperties.AutomationId="ExportMode" AutomationProperties.Name="{loc:Tr Export.Mode.Title}">
                 <ComboBox.ItemTemplate>
@@ -173,16 +166,33 @@
                   </DataTemplate>
                 </ComboBox.ItemTemplate>
               </ComboBox>
-              <TextBlock Grid.Column="1" Classes="Hint" Text="{Binding SelectedMode.Description}"
+              <TextBlock Grid.Column="1" Classes="Hint" Text="{Binding ResultDescription}"
                          TextWrapping="Wrap" VerticalAlignment="Center" />
             </Grid>
 
+            <StackPanel Margin="0,10,0,0" Spacing="6" IsVisible="{Binding IsFullMode}">
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="14" IsEnabled="{Binding !SkipAssets}">
+                <StackPanel>
+                  <TextBlock Classes="Label" Text="{loc:Tr Fmt.Mesh}" />
+                  <ComboBox ItemsSource="{Binding MeshFormats}" SelectedItem="{Binding MeshFormat}"
+                            AutomationProperties.Name="{loc:Tr Fmt.Mesh}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" IsEnabled="{Binding !SkipAudioConvert}">
+                  <TextBlock Classes="Label" Text="{loc:Tr Opt.AudioFormat}" />
+                  <ComboBox ItemsSource="{Binding AudioFormats}" SelectedItem="{Binding SelectedAudioFormat}"
+                            AutomationProperties.Name="{loc:Tr Opt.AudioFormat}" />
+                </StackPanel>
+              </Grid>
+              <TextBlock Classes="Hint" Text="{Binding AudioFormatNote}" TextWrapping="Wrap"
+                         IsVisible="{Binding AudioFormatNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            </StackPanel>
+
             <!-- Mappings: only for results that read properties -->
-            <Expander IsVisible="{Binding NeedsMappings}" Header="{loc:Tr Export.Usmap.Label}" Margin="0,10,0,0"
+            <Expander x:Name="MappingsSection" IsVisible="{Binding NeedsMappings}" Header="{loc:Tr Export.Usmap.Label}" Margin="0,10,0,0"
                       ToolTip.Tip="{loc:Tr Export.Usmap.Help}">
               <StackPanel Spacing="5">
               <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                <TextBox Grid.Column="0" Text="{Binding UsmapPath}" Watermark="{loc:Tr Common.Auto}"
+                <TextBox x:Name="MappingsBox" Grid.Column="0" Text="{Binding UsmapPath}" Watermark="{loc:Tr Common.Auto}"
                          AutomationProperties.Name="{loc:Tr Export.Usmap.Label}" />
                 <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseUsmapCommand}" />
               </Grid>
@@ -198,11 +208,11 @@
         </Border>
 
         <!-- Destination -->
-        <Border Classes="Card">
+        <Border Classes="Card" IsEnabled="{Binding !IsRunning}">
           <StackPanel>
             <TextBlock Classes="CardTitle" Text="{loc:Tr Export.Out.Title}" Margin="0,0,0,10" />
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-              <TextBox Grid.Column="0" AutomationProperties.AutomationId="OutputPath" Text="{Binding OutputPath}"
+              <TextBox x:Name="OutputPathBox" Grid.Column="0" AutomationProperties.AutomationId="OutputPath" Text="{Binding OutputPath}"
                        AutomationProperties.Name="{loc:Tr Export.Out.Title}"
                        Watermark="{loc:Tr Export.Out.Placeholder}" />
               <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFolder}" Command="{Binding BrowseOutputCommand}" />
@@ -212,56 +222,74 @@
           </StackPanel>
         </Border>
 
-        <!-- Small converted sample, independent of the bulk destination -->
-        <Expander x:Name="SampleSection" Header="{loc:Tr Export.Sample.Title}" IsVisible="{Binding IsFullMode}">
-          <StackPanel Spacing="10">
-            <TextBlock Classes="Hint" Text="{loc:Tr Export.Sample.Hint}" TextWrapping="Wrap" />
-            <WrapPanel>
-              <ComboBox ItemsSource="{Binding SampleTypes}" SelectedItem="{Binding SelectedSampleType}"
-                        MinWidth="165" Margin="0,0,10,6" AutomationProperties.Name="{loc:Tr Export.Sample.TypeLabel}" />
-              <NumericUpDown Value="{Binding SamplesPerType}" Minimum="1" Maximum="5" Increment="1"
-                             MinWidth="110" Margin="0,0,10,6"
-                             AutomationProperties.Name="{loc:Tr Export.Sample.Quantity}"
-                             ToolTip.Tip="{loc:Tr Export.Sample.Quantity}" />
-              <Button Content="{loc:Tr Export.Sample.Run}" Command="{Binding RunSampleCommand}"
-                      Margin="0,0,10,6" AutomationProperties.AutomationId="RunAssetSampleButton" />
-            </WrapPanel>
-            <TextBlock Classes="Error" Text="{Binding SampleError}" TextWrapping="Wrap"
-                       IsVisible="{Binding SampleError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-            <StackPanel Spacing="6" IsVisible="{Binding HasSample}">
-              <TextBlock Text="{Binding SampleStatus}" FontWeight="SemiBold" TextWrapping="Wrap" />
-              <TextBlock Classes="Hint" Text="{Binding SampleCoverage}" TextWrapping="Wrap"
-                         IsVisible="{Binding SampleCoverage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-              <ItemsControl ItemsSource="{Binding SampleCoverageRows}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="vm:SummaryLine">
-                    <Grid ColumnDefinitions="150,*" ColumnSpacing="12" Margin="0,3">
-                      <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                      <TextBlock Grid.Column="1" Classes="Muted" Text="{Binding Value}" TextWrapping="Wrap" />
-                    </Grid>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-              <Expander Header="{loc:Tr Export.Sample.Details}">
-                <ItemsControl ItemsSource="{Binding SampleRows}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:SummaryLine">
-                      <StackPanel Margin="0,3">
-                        <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                        <TextBlock Classes="Muted" Text="{Binding Value}" TextWrapping="Wrap" />
-                      </StackPanel>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </Expander>
-              <Button Content="{loc:Tr Export.Sample.Open}" Command="{Binding OpenSampleFolderCommand}"
-                      HorizontalAlignment="Left" />
-            </StackPanel>
-          </StackPanel>
-        </Expander>
-
-        <Expander Header="{loc:Tr Export.Advanced}">
+        <Expander Header="{loc:Tr Export.Advanced}" IsEnabled="{Binding !IsRunning}">
           <StackPanel Spacing="8">
+            <WrapPanel>
+              <Button Content="{loc:Tr Export.DryRun}" Command="{Binding DryRunCommand}"
+                      ToolTip.Tip="{loc:Tr Export.DryRun.Hint}" AutomationProperties.AutomationId="DryRunButton"
+                      Margin="0,0,8,6" />
+              <Button Content="{loc:Tr Export.Recipe.Menu}" IsEnabled="{Binding CanRun}" Margin="0,0,0,6">
+                <Button.Flyout>
+                  <MenuFlyout>
+                    <MenuItem Header="{loc:Tr Export.Recipe.Load}" Command="{Binding LoadRecipeCommand}"
+                              AutomationProperties.AutomationId="LoadRecipe" />
+                    <MenuItem Header="{loc:Tr Export.Recipe.Save}" Command="{Binding SaveRecipeCommand}"
+                              AutomationProperties.AutomationId="SaveRecipe" />
+                  </MenuFlyout>
+                </Button.Flyout>
+              </Button>
+            </WrapPanel>
+            <TextBlock Classes="Hint" Text="{Binding RecipeStatus}" TextWrapping="Wrap"
+                       IsVisible="{Binding RecipeStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+            <!-- Small converted sample, independent of the bulk destination -->
+            <Expander x:Name="SampleSection" Header="{loc:Tr Export.Sample.Title}" IsVisible="{Binding IsFullMode}">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="Hint" Text="{loc:Tr Export.Sample.Hint}" TextWrapping="Wrap" />
+                <WrapPanel>
+                  <ComboBox ItemsSource="{Binding SampleTypes}" SelectedItem="{Binding SelectedSampleType}"
+                            MinWidth="165" Margin="0,0,10,6" AutomationProperties.Name="{loc:Tr Export.Sample.TypeLabel}" />
+                  <NumericUpDown Value="{Binding SamplesPerType}" Minimum="1" Maximum="5" Increment="1"
+                                 MinWidth="110" Margin="0,0,10,6"
+                                 AutomationProperties.Name="{loc:Tr Export.Sample.Quantity}"
+                                 ToolTip.Tip="{loc:Tr Export.Sample.Quantity}" />
+                  <Button Content="{loc:Tr Export.Sample.Run}" Command="{Binding RunSampleCommand}"
+                          Margin="0,0,10,6" AutomationProperties.AutomationId="RunAssetSampleButton" />
+                </WrapPanel>
+                <TextBlock Classes="Error" Text="{Binding SampleError}" TextWrapping="Wrap"
+                           IsVisible="{Binding SampleError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <StackPanel Spacing="6" IsVisible="{Binding HasSample}">
+                  <TextBlock Text="{Binding SampleStatus}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                  <TextBlock Classes="Hint" Text="{Binding SampleCoverage}" TextWrapping="Wrap"
+                             IsVisible="{Binding SampleCoverage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                  <ItemsControl ItemsSource="{Binding SampleCoverageRows}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:SummaryLine">
+                        <Grid ColumnDefinitions="150,*" ColumnSpacing="12" Margin="0,3">
+                          <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                          <TextBlock Grid.Column="1" Classes="Muted" Text="{Binding Value}" TextWrapping="Wrap" />
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <Expander Header="{loc:Tr Export.Sample.Details}">
+                    <ItemsControl ItemsSource="{Binding SampleRows}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:SummaryLine">
+                          <StackPanel Margin="0,3">
+                            <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock Classes="Muted" Text="{Binding Value}" TextWrapping="Wrap" />
+                          </StackPanel>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </Expander>
+                  <Button Content="{loc:Tr Export.Sample.Open}" Command="{Binding OpenSampleFolderCommand}"
+                          HorizontalAlignment="Left" />
+                </StackPanel>
+              </StackPanel>
+            </Expander>
+
             <!-- Export options -->
             <Expander>
               <Expander.Header>
@@ -342,40 +370,31 @@
                   <TextBlock Classes="CardTitle" Text="{loc:Tr Export.Formats.Title}" FontSize="14" />
                   <Border Classes="Help" ToolTip.Tip="{loc:Tr Export.Formats.Hint}"><TextBlock /></Border>
                 </StackPanel>
-                <Grid ColumnDefinitions="*,*,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="16"
+                <Grid ColumnDefinitions="*,*,*" RowDefinitions="Auto,Auto" ColumnSpacing="16"
                       IsEnabled="{Binding IsFullMode}">
                   <StackPanel Grid.Row="0" Grid.Column="0">
-                    <TextBlock Classes="Label" Text="{loc:Tr Fmt.Mesh}" />
-                    <ComboBox ItemsSource="{Binding MeshFormats}" SelectedItem="{Binding MeshFormat}" />
-                  </StackPanel>
-                  <StackPanel Grid.Row="0" Grid.Column="1">
                     <TextBlock Classes="Label" Text="{loc:Tr Fmt.Anim}" />
                     <ComboBox ItemsSource="{Binding AnimFormats}" SelectedItem="{Binding AnimFormat}" />
                   </StackPanel>
-                  <StackPanel Grid.Row="0" Grid.Column="2">
+                  <StackPanel Grid.Row="0" Grid.Column="1">
                     <TextBlock Classes="Label" Text="{loc:Tr Fmt.Texture}" />
                     <ComboBox ItemsSource="{Binding TextureFormats}" SelectedItem="{Binding TextureFormat}" />
                   </StackPanel>
-                  <StackPanel Grid.Row="1" Grid.Column="0">
+                  <StackPanel Grid.Row="0" Grid.Column="2">
                     <TextBlock Classes="Label" Text="{loc:Tr Fmt.Quality}" />
                     <ComboBox ItemsSource="{Binding MeshQualities}" SelectedItem="{Binding MeshQuality}" />
                   </StackPanel>
-                  <StackPanel Grid.Row="1" Grid.Column="1">
+                  <StackPanel Grid.Row="1" Grid.Column="0">
                     <TextBlock Classes="Label" Text="{loc:Tr Fmt.Nanite}" />
                     <ComboBox ItemsSource="{Binding NaniteFormats}" SelectedItem="{Binding NaniteFormat}" />
                   </StackPanel>
-                  <StackPanel Grid.Row="1" Grid.Column="2">
+                  <StackPanel Grid.Row="1" Grid.Column="1">
                     <TextBlock Classes="Label" Text="{loc:Tr Fmt.Sockets}" />
                     <ComboBox ItemsSource="{Binding SocketFormats}" SelectedItem="{Binding SocketFormat}" />
                   </StackPanel>
-                  <StackPanel Grid.Row="2" Grid.Column="0">
+                  <StackPanel Grid.Row="1" Grid.Column="2">
                     <TextBlock Classes="Label" Text="{loc:Tr Fmt.Platform}" />
                     <ComboBox ItemsSource="{Binding Platforms}" SelectedItem="{Binding Platform}" />
-                  </StackPanel>
-                  <StackPanel Grid.Row="2" Grid.Column="1" IsEnabled="{Binding !SkipAudioConvert}">
-                    <TextBlock Classes="Label" Text="{loc:Tr Opt.AudioFormat}" />
-                    <ComboBox ItemsSource="{Binding AudioFormats}" SelectedItem="{Binding SelectedAudioFormat}"
-                              ToolTip.Tip="{loc:Tr Tools.FFmpeg.Hint}" />
                   </StackPanel>
                 </Grid>
               </StackPanel>
@@ -394,31 +413,31 @@
 
                 <TextBlock Classes="Label" Text="{loc:Tr Tools.Retoc}" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <TextBox Text="{Binding RetocPath}" Watermark="{loc:Tr Common.Auto}" ToolTip.Tip="{loc:Tr Tools.Retoc.Hint}" />
+                  <TextBox Text="{Binding RetocPath}" Watermark="{Binding RetocDefault}" ToolTip.Tip="{loc:Tr Tools.Retoc.Hint}" />
                   <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseRetocCommand}" />
                 </Grid>
 
                 <TextBlock Classes="Label" Text="{loc:Tr Tools.Oodle}" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <TextBox Text="{Binding OodlePath}" Watermark="{loc:Tr Common.Auto}" />
+                  <TextBox Text="{Binding OodlePath}" Watermark="{Binding OodleDefault}" />
                   <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseOodleCommand}" />
                 </Grid>
 
                 <TextBlock Classes="Label" Text="{loc:Tr Tools.Zlib}" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <TextBox Text="{Binding ZlibPath}" Watermark="{loc:Tr Common.Auto}" />
+                  <TextBox Text="{Binding ZlibPath}" Watermark="{Binding ZlibDefault}" />
                   <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseZlibCommand}" />
                 </Grid>
 
                 <TextBlock Classes="Label" Text="{loc:Tr Tools.Vgmstream}" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <TextBox Text="{Binding VgmStreamPath}" Watermark="{loc:Tr Common.Optional}" ToolTip.Tip="{loc:Tr Tools.Vgmstream.Hint}" />
+                  <TextBox Text="{Binding VgmStreamPath}" Watermark="{Binding VgmStreamDefault}" ToolTip.Tip="{loc:Tr Tools.Vgmstream.Hint}" />
                   <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseVgmStreamCommand}" />
                 </Grid>
 
                 <TextBlock Classes="Label" Text="{loc:Tr Tools.FFmpeg}" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <TextBox Text="{Binding FFmpegPath}" Watermark="{loc:Tr Common.Auto}" ToolTip.Tip="{loc:Tr Tools.FFmpeg.Hint}" />
+                  <TextBox Text="{Binding FFmpegPath}" Watermark="{Binding FFmpegDefault}" ToolTip.Tip="{loc:Tr Tools.FFmpeg.Hint}" />
                   <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseFFmpegCommand}" />
                 </Grid>
                 <TextBlock Classes="Label" Text="{loc:Tr Tools.RadAudioDecoder}" />
@@ -458,20 +477,25 @@
           <views:PerformancePanel DataContext="{Binding Performance}" />
         </Expander>
 
-        <!-- Outcome: error -->
-        <Border x:Name="ErrorCard" Classes="Card" IsVisible="{Binding HasError}" BorderBrush="{DynamicResource Brush.Error}">
+        <!-- Outcome: summary, plan or error -->
+        <Border x:Name="OutcomeCard" Classes="Card" IsVisible="{Binding HasOutcome}">
           <StackPanel Spacing="6">
-            <TextBlock Text="{loc:Tr Error.Title}" Classes="Muted" FontSize="12" />
-            <TextBlock Text="{Binding ErrorHeadline}" Classes="Error" FontWeight="SemiBold" FontSize="14" />
-            <TextBlock Text="{Binding ErrorHint}" Classes="Mono" TextWrapping="Wrap"
-                       IsVisible="{Binding ErrorHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-          </StackPanel>
-        </Border>
-
-        <!-- Outcome: summary / plan -->
-        <Border x:Name="SummaryCard" Classes="Card" IsVisible="{Binding HasSummary}">
-          <StackPanel>
-            <TextBlock Classes="CardTitle" Text="{Binding SummaryTitle}" TextWrapping="Wrap" Margin="0,0,0,10" />
+            <TextBlock Classes="CardTitle" Classes.OutcomeWarning="{Binding OutcomeWarning}"
+                       Text="{Binding SummaryTitle}" TextWrapping="Wrap"
+                       IsVisible="{Binding SummaryTitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <StackPanel IsVisible="{Binding HasError}" Spacing="6">
+              <TextBlock Text="{Binding ErrorHeadline}" Classes="Error" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding ErrorHint}" Classes="Mono" TextWrapping="Wrap"
+                         IsVisible="{Binding ErrorHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            </StackPanel>
+            <Grid ColumnDefinitions="2*,3*" ColumnSpacing="12">
+              <TextBlock Text="{loc:Tr Export.Source.Title}" Classes="Muted" />
+              <TextBlock Grid.Column="1" Text="{Binding OutcomeSource}" TextWrapping="Wrap" />
+            </Grid>
+            <Grid ColumnDefinitions="2*,3*" ColumnSpacing="12" IsVisible="{Binding !HasSummary}">
+              <TextBlock Text="{loc:Tr Summary.Output}" Classes="Muted" />
+              <TextBlock Grid.Column="1" Text="{Binding OutcomeDestination}" TextWrapping="Wrap" />
+            </Grid>
             <ItemsControl ItemsSource="{Binding Summary}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:SummaryLine">
@@ -482,16 +506,17 @@
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
-            <WrapPanel Margin="0,14,0,0" IsVisible="{Binding CanOpenOutput}">
-              <Button Content="{loc:Tr Export.OpenOutput}" Command="{Binding OpenOutputCommand}" Margin="0,0,8,8" />
-              <Button Content="{loc:Tr Export.OpenErrors}" Command="{Binding OpenErrorsCommand}" IsVisible="{Binding HasErrorsFile}" Margin="0,0,8,8" />
-              <Button Content="{loc:Tr Export.OpenLog}" Command="{Binding OpenLogCommand}" IsVisible="{Binding CanOpenLog}" Margin="0,0,8,8" />
+            <WrapPanel>
+              <Button Content="{loc:Tr Export.OpenOutput}" Command="{Binding OpenOutputCommand}"
+                      IsVisible="{Binding CanOpenOutput}" Margin="0,12,8,0" />
+              <Button Content="{loc:Tr Export.OpenErrors}" Command="{Binding OpenErrorsCommand}" IsVisible="{Binding HasErrorsFile}" Margin="0,12,8,0" />
+              <Button Content="{loc:Tr Export.OpenLog}" Command="{Binding OpenLogCommand}" IsVisible="{Binding CanOpenLog}" Margin="0,12,8,0" />
+              <Button Content="{loc:Tr Export.OpenApplicationLog}" Command="{Binding OpenApplicationLogCommand}"
+                      IsVisible="{Binding ShowApplicationLog}" Margin="0,12,8,0" />
               <Button Content="{Binding FailedSelectionText}" Command="{Binding PrepareFailedSelectionCommand}"
-                      IsVisible="{Binding CanPrepareFailedSelection}" Margin="0,0,8,8"
+                      IsVisible="{Binding CanPrepareFailedSelection}" Margin="0,12,8,0"
                       ToolTip.Tip="{loc:Tr Export.FailedSelection.Hint}" />
             </WrapPanel>
-            <Button Classes="Link" Content="{loc:Tr Export.OpenFeedback}" Command="{Binding OpenFeedbackCommand}"
-                    IsVisible="{Binding ShowFeedback}" HorizontalAlignment="Left" />
           </StackPanel>
         </Border>
 
@@ -510,22 +535,28 @@
     <!-- Action bar: whether the export can start, and why not -->
     <Border Grid.Row="1" Background="{DynamicResource Brush.Card}"
             BorderBrush="{DynamicResource Brush.CardBorder}" BorderThickness="0,1,0,0" Padding="28,14">
-      <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="10">
+      <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10" RowSpacing="10">
 
-        <Grid Grid.Row="0" Grid.ColumnSpan="4" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" VerticalAlignment="Center"
+        <Grid Grid.Row="0" Grid.ColumnSpan="3" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" VerticalAlignment="Center"
               IsVisible="{Binding ShowReadiness}">
           <Panel Grid.Column="0">
             <Ellipse Classes="Dot Error" IsVisible="{Binding IsReadinessBlocked}" />
             <Ellipse Classes="Dot Warning" IsVisible="{Binding IsReadinessWarning}" />
             <Ellipse Classes="Dot" IsVisible="{Binding IsReadinessOk}" />
           </Panel>
-          <TextBlock Grid.Column="1" Classes="Status" Text="{Binding ReadinessText}" TextWrapping="Wrap"
-                     VerticalAlignment="Center" />
+          <Panel Grid.Column="1" VerticalAlignment="Center">
+            <TextBlock Classes="Status" Text="{Binding ReadinessText}" TextWrapping="Wrap"
+                       IsVisible="{Binding !HasReadinessField}" />
+            <Button Classes="Link" Command="{Binding FocusReadinessFieldCommand}" IsVisible="{Binding HasReadinessField}"
+                    AutomationProperties.Name="{Binding ReadinessText}">
+              <TextBlock Text="{Binding ReadinessText}" TextWrapping="Wrap" />
+            </Button>
+          </Panel>
           <Button Grid.Column="2" Classes="Link" Content="{loc:Tr Export.SwitchToRaw}"
                   Command="{Binding SwitchToRawCommand}" IsVisible="{Binding CanSwitchToRaw}" />
         </Grid>
 
-        <Grid Grid.Row="0" Grid.ColumnSpan="4" VerticalAlignment="Center" IsVisible="{Binding ShowProgress}"
+        <Grid Grid.Row="0" Grid.ColumnSpan="3" VerticalAlignment="Center" IsVisible="{Binding ShowProgress}"
               RowDefinitions="Auto,Auto,Auto" RowSpacing="6">
           <ProgressBar Grid.Row="0" Value="{Binding ProgressFraction}" Maximum="1"
                        IsIndeterminate="{Binding ProgressIndeterminate}" />
@@ -562,9 +593,8 @@
                 IsVisible="{Binding ShowPreviousRun}" AutomationProperties.AutomationId="ContinuePreviousButton" HorizontalAlignment="Left" />
         <Button Grid.Row="1" Grid.Column="1" AutomationProperties.AutomationId="CancelButton" Classes="Danger" Content="{loc:Tr Export.Cancel}"
                 Command="{Binding CancelCommand}" IsVisible="{Binding CanCancel}" />
-        <Button Grid.Row="1" Grid.Column="2" AutomationProperties.AutomationId="DryRunButton" Content="{loc:Tr Export.DryRun}"
-                Command="{Binding DryRunCommand}" ToolTip.Tip="{loc:Tr Export.DryRun.Hint}" IsVisible="{Binding !IsRunning}" />
-        <Button Grid.Row="1" Grid.Column="3" AutomationProperties.AutomationId="StartButton" Classes="Primary" Content="{loc:Tr Export.Start}"
+        <Button Grid.Row="1" Grid.Column="2" AutomationProperties.AutomationId="StartButton"
+                Classes.Primary="{Binding CanStart}" Content="{loc:Tr Export.Start}"
                 Command="{Binding StartCommand}" />
       </Grid>
     </Border>

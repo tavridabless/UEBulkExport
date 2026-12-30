@@ -44,8 +44,8 @@ public sealed class BrowserViewModelTests
         var lastPath = vm.Rows[^1].Path;
         vm.Rows[^1].IsChecked = true;
         IReadOnlySet<string>? selected = null;
-        vm.ExportRequested += value => selected = value;
-        vm.ExportSelectedCommand.Execute(null);
+        vm.ExportReviewRequested += value => selected = value;
+        vm.ReviewExportCommand.Execute(null);
         Assert.NotNull(selected);
         Assert.True(selected.SetEquals([firstPath, lastPath]));
         vm.PreviousPageCommand.Execute(null);
@@ -103,8 +103,8 @@ public sealed class BrowserViewModelTests
         Assert.Equal(2, vm.ExcludedCount);
         Assert.True(vm.Rows[0].IsExcluded);
         IReadOnlySet<string>? selected = null;
-        vm.ExportRequested += value => selected = value;
-        vm.ExportSelectedCommand.Execute(null);
+        vm.ExportReviewRequested += value => selected = value;
+        vm.ReviewExportCommand.Execute(null);
         Assert.Equal("Root/B/three.bin", Assert.Single(selected!));
         vm.Clear();
         Assert.False(vm.HasSelection);

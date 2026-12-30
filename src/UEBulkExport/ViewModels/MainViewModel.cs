@@ -5,7 +5,7 @@ using UEBulkExport.Gui.Services;
 
 namespace UEBulkExport.Gui.ViewModels;
 
-public sealed record NavItem(string Key, string LabelKey, string IconData, string? LiteralLabel = null)
+public sealed record NavItem(string Key, string LabelKey, string IconData, string? LiteralLabel = null, bool StartsGroup = false)
 {
     public string Label => LiteralLabel ?? Loc.Instance[LabelKey];
     public override string ToString() => Label;
@@ -40,15 +40,64 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private NavItem _selectedPage;
 
     public string Version => $"v{Cli.Version}";
-    // Export and migration run independently; the status line follows whichever is working.
-    public string StatusText => Export.IsRunning ? Export.StatusText
-        : Migrate.IsBusy || Migrate.IsPreviewing ? Migrate.StatusText
-        : Compare.IsBusy ? Compare.StatusText : Blueprint.IsBusy ? Blueprint.StatusText : Export.StatusText;
     public bool IsBusy => Export.IsBusy || Migrate.IsBusy || Migrate.IsPreviewing || Migrate.IsConfirming ||
         Compare.IsBusy || Blueprint.IsBusy;
-    public double ProgressFraction => Export.IsRunning ? Export.ProgressFraction
-        : Migrate.IsBusy ? Migrate.Progress : Compare.IsBusy ? Compare.Progress : Export.ProgressFraction;
-    public bool ShowProgress => Export.ShowProgress || Migrate.IsBusy || Compare.IsBusy;
+
+    private string? BackgroundPage =>
+        SelectedPage.Key != "export" && Export.IsBusy ? "export"
+        : SelectedPage.Key != "migrate" && (Migrate.IsBusy || Migrate.IsPreviewing || Migrate.IsConfirming) ? "migrate"
+        : SelectedPage.Key != "compare" && Compare.IsBusy ? "compare"
+        : SelectedPage.Key != "blueprint" && Blueprint.IsBusy ? "blueprint"
+        : null;
+
+    public bool HasBackgroundOperation => BackgroundPage is not null;
+
+    public string StatusText => BackgroundPage switch
+    {
+        "export" => Export.StatusText,
+        "migrate" => Migrate.StatusText,
+        "compare" => Compare.StatusText,
+        "blueprint" => Blueprint.StatusText,
+        _ => ""
+    };
+
+    public double ProgressFraction => BackgroundPage switch
+    {
+        "export" => Export.ProgressFraction,
+        "migrate" => Migrate.Progress,
+        "compare" => Compare.Progress,
+        _ => 0
+    };
+
+    public bool ShowProgress => BackgroundPage switch
+    {
+        "export" => Export.ShowProgress,
+        "migrate" => Migrate.IsBusy,
+        "compare" => Compare.IsBusy,
+        _ => false
+    };
+
+    public bool IsProgressIndeterminate => BackgroundPage switch
+    {
+        "export" => Export.ProgressIndeterminate,
+        "compare" => Compare.IsSavingManifest,
+        _ => false
+    };
+
+    partial void OnSelectedPageChanged(NavItem value)
+    {
+        RefreshBackgroundOperation();
+        if (value.Key == "blueprint" && Export.HasCurrentIndex) Blueprint.TryUseInitialExportSource();
+    }
+
+    private void RefreshBackgroundOperation()
+    {
+        OnPropertyChanged(nameof(HasBackgroundOperation));
+        OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(ShowProgress));
+        OnPropertyChanged(nameof(ProgressFraction));
+        OnPropertyChanged(nameof(IsProgressIndeterminate));
+    }
 
     /// <summary>Stops whatever is running, before the window closes or restarts.</summary>
     public void CancelAll()
@@ -83,14 +132,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var pages = new List<NavItem>
         {
             new("export", "Nav.Export", Icons.Export),
-            new("migrate", "Nav.Migrate", Icons.Migrate),
             new("browser", "Nav.Browser", Icons.Browser),
-            new("compare", "Nav.Compare", Icons.Compare),
             new("blueprint", "Nav.Blueprint", Icons.Blueprint),
-            new("log", "Nav.Log", Icons.Log)
+            new("migrate", "Nav.Migrate", Icons.Migrate),
+            new("compare", "Nav.Compare", Icons.Compare)
         };
-        pages.AddRange(Plugins.Catalog.Plugins.Where(plugin => plugin.IsLoaded).Select(plugin =>
-            new NavItem(plugin.PageKey, "", plugin.NavigationIcon, plugin.NavigationLabel)));
+        pages.AddRange(Plugins.Catalog.Plugins.Where(plugin => plugin.IsLoaded).Select((plugin, index) =>
+            new NavItem(plugin.PageKey, "", plugin.NavigationIcon, plugin.NavigationLabel, StartsGroup: index == 0)));
+        pages.Add(new NavItem("log", "Nav.Log", Icons.Log, StartsGroup: true));
         pages.Add(new NavItem("plugins", "Nav.Plugins", Icons.Plugins));
         pages.Add(new NavItem("settings", "Nav.Settings", Icons.Settings));
         pages.Add(new NavItem("about", "Nav.About", Icons.About));
@@ -109,28 +158,40 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         };
         Browser.Export = Export;
         Browser.ExportReviewRequested += ReviewBrowserExport;
+        Browser.SourceRequested += field =>
+        {
+            Navigate("export");
+            Export.FocusField(field);
+        };
+        Export.BrowserRequested += () => Navigate("browser");
+        Export.LogRequested += () => Navigate("log");
         Compare.ReviewExportRequested += (result, source, paths) =>
         {
             if (Export.PrepareComparedExport(result, source, paths)) Navigate("export");
         };
-        Browser.ExportRequested += paths =>
-        {
-            ReviewBrowserExport(paths);
-            if (Export.StartCommand.CanExecute(null)) Export.StartCommand.Execute(null);
-        };
         Settings.SettingsReset += Export.LoadFromSettings;
         Settings.SettingsReset += Migrate.LoadFromSettings;
         Settings.SettingsReset += Plugins.SyncFromSettings;
+        Settings.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(SettingsViewModel.RetocPath) or nameof(SettingsViewModel.OodlePath) or
+                nameof(SettingsViewModel.ZlibPath) or nameof(SettingsViewModel.VgmStreamPath) or nameof(SettingsViewModel.FFmpegPath))
+                Export.RefreshToolDefaults();
+        };
 
         Export.PropertyChanged += (_, e) =>
         {
             switch (e.PropertyName)
             {
+                case nameof(ExportViewModel.PaksPath):
+                    Blueprint.RefreshExportSourceAvailability();
+                    break;
+                case nameof(ExportViewModel.HasCurrentIndex):
+                    if (SelectedPage.Key == "blueprint" && Export.HasCurrentIndex) Blueprint.TryUseInitialExportSource();
+                    break;
                 case nameof(ExportViewModel.StatusText):
                 case nameof(ExportViewModel.State):
-                    OnPropertyChanged(nameof(StatusText));
-                    OnPropertyChanged(nameof(IsBusy));
-                    OnPropertyChanged(nameof(ShowProgress));
+                    RefreshBackgroundOperation();
                     break;
                 case nameof(ExportViewModel.IsBusy):
                     OnPropertyChanged(nameof(IsBusy));
@@ -138,6 +199,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     break;
                 case nameof(ExportViewModel.ProgressFraction):
                     OnPropertyChanged(nameof(ProgressFraction));
+                    break;
+                case nameof(ExportViewModel.ProgressIndeterminate):
+                    OnPropertyChanged(nameof(IsProgressIndeterminate));
                     break;
             }
         };
@@ -150,10 +214,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 case nameof(MigrateViewModel.IsBusy):
                 case nameof(MigrateViewModel.IsPreviewing):
                 case nameof(MigrateViewModel.IsConfirming):
-                    OnPropertyChanged(nameof(StatusText));
                     OnPropertyChanged(nameof(IsBusy));
-                    OnPropertyChanged(nameof(ShowProgress));
-                    OnPropertyChanged(nameof(ProgressFraction));
+                    RefreshBackgroundOperation();
                     break;
                 case nameof(MigrateViewModel.Progress):
                     OnPropertyChanged(nameof(ProgressFraction));
@@ -167,9 +229,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 case nameof(CompareViewModel.IsBusy):
                     OnPropertyChanged(nameof(IsBusy));
-                    OnPropertyChanged(nameof(ShowProgress));
-                    OnPropertyChanged(nameof(ProgressFraction));
+                    RefreshBackgroundOperation();
+                    break;
+                case nameof(CompareViewModel.StatusText):
                     OnPropertyChanged(nameof(StatusText));
+                    break;
+                case nameof(CompareViewModel.IsSavingManifest):
+                    OnPropertyChanged(nameof(IsProgressIndeterminate));
                     break;
                 case nameof(CompareViewModel.Progress):
                     OnPropertyChanged(nameof(ProgressFraction));
@@ -178,8 +244,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         };
         Blueprint.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(BlueprintViewModel.IsBusy)) OnPropertyChanged(nameof(IsBusy));
-            if (e.PropertyName is nameof(BlueprintViewModel.IsBusy) or nameof(BlueprintViewModel.StatusText))
+            if (e.PropertyName == nameof(BlueprintViewModel.IsBusy))
+            {
+                OnPropertyChanged(nameof(IsBusy));
+                RefreshBackgroundOperation();
+            }
+            else if (e.PropertyName == nameof(BlueprintViewModel.StatusText))
                 OnPropertyChanged(nameof(StatusText));
         };
 
@@ -190,8 +260,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void ReviewBrowserExport(IReadOnlySet<string>? paths)
     {
-        Export.SetSelection(paths);
-        Navigate("export");
+        if (Browser.CanReviewExport && Export.PrepareBrowserExport(paths)) Navigate("export");
     }
 
     private void OnLanguageChanged()

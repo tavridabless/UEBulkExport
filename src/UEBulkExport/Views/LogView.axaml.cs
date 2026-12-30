@@ -37,7 +37,7 @@ public sealed partial class LogView : UserControl
 
     private async void OnCopyAll(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is not LogViewModel vm) return;
+        if (DataContext is not LogViewModel { IsEmpty: false } vm) return;
         if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
             await clipboard.SetTextAsync(vm.AllText());
     }

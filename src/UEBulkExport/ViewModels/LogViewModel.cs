@@ -22,6 +22,8 @@ public sealed partial class LogViewModel : ObservableObject, IDisposable
     public Action? ScrollToEnd { get; set; }
 
     public bool IsEmpty => Visible.Count == 0;
+    public bool HasEntries => _sink.Entries.Count > 0;
+    public string EmptyMessage => Loc.Instance[HasEntries ? "Log.NoFilterMatches" : "Log.Empty"];
     public string RetentionText => _sink.DroppedEntries > 0
         ? Loc.Instance.Format("Log.Retention", _sink.Entries.Count, _sink.DroppedEntries) : "";
 
@@ -64,7 +66,12 @@ public sealed partial class LogViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsEmpty));
     }
 
-    private void NotifyRetention() => OnPropertyChanged(nameof(RetentionText));
+    private void NotifyRetention()
+    {
+        OnPropertyChanged(nameof(RetentionText));
+        OnPropertyChanged(nameof(HasEntries));
+        OnPropertyChanged(nameof(EmptyMessage));
+    }
 
     public void Dispose()
     {

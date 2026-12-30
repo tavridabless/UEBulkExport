@@ -33,6 +33,8 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
     private BlueprintBatchReconstructionResult? _reconstructionCoverage;
     private Options? _inspectedSource;
     private bool _disposed;
+    private bool _sourceProfileSet;
+    private readonly Func<bool>? _hasExportSource;
     private string? _oodlePath;
     private string? _zlibPath;
     private ETexturePlatform _platform = ETexturePlatform.DesktopMobile;
@@ -60,6 +62,7 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
     [ObservableProperty] private int _resultTabIndex;
 
     public bool CanEdit => !_disposed && !IsBusy;
+    public bool CanUseExport => CanEdit && _hasExportSource?.Invoke() != false;
     public bool CanAnalyze => CanEdit && !string.IsNullOrWhiteSpace(PaksPath);
     public bool CanCancel => !_disposed && _operation is { IsCancellationRequested: false };
     public bool CanSave => CanEdit && HasReport;
@@ -83,6 +86,7 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
 
     public BlueprintViewModel(ExportViewModel export) : this(export.Games, export.ToOptions)
     {
+        _hasExportSource = () => export.HasSource;
         var current = export.ToOptions();
         _oodlePath = current.OodlePath;
         _zlibPath = current.ZlibPath;
@@ -103,8 +107,10 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
     /// <summary>Copies the current source profile into this workspace without starting an analysis.</summary>
     public void UseExportSource(string? packagePath = null)
     {
-        if (!CanEdit) return;
+        if (!CanUseExport) return;
         var source = _readExportSource();
+        if (string.IsNullOrWhiteSpace(source.PaksDirectory)) return;
+        _sourceProfileSet = true;
         var sameSource = string.Equals(PaksPath.Trim(), source.PaksDirectory, StringComparison.OrdinalIgnoreCase);
         var packages = source.SelectedPaths?.Where(IsPackagePath).Take(2).ToArray();
         PaksPath = source.PaksDirectory;
@@ -118,7 +124,18 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
         ClearReport();
     }
 
-    [RelayCommand(CanExecute = nameof(CanEdit))]
+    internal void TryUseInitialExportSource()
+    {
+        if (!_sourceProfileSet && !HasReport) UseExportSource(packagePath: "");
+    }
+
+    internal void RefreshExportSourceAvailability()
+    {
+        OnPropertyChanged(nameof(CanUseExport));
+        UseExportCommand.NotifyCanExecuteChanged();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanUseExport))]
     private void UseExport() => UseExportSource();
 
     [RelayCommand]
@@ -397,6 +414,7 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
 
     partial void OnPaksPathChanged(string value)
     {
+        _sourceProfileSet = true;
         PackagePath = "";
         ClearReport();
         OnPropertyChanged(nameof(CanAnalyze));
@@ -405,10 +423,16 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
         ResumeProjectCommand.NotifyCanExecuteChanged();
     }
 
-    partial void OnPackagePathChanged(string value) => ClearReport();
-    partial void OnGameChanged(GameOption value) => ClearReport();
-    partial void OnUsmapPathChanged(string value) => ClearReport();
-    partial void OnAesTextChanged(string value) => ClearReport();
+    partial void OnPackagePathChanged(string value) => OnSourceProfileEdited();
+    partial void OnGameChanged(GameOption value) => OnSourceProfileEdited();
+    partial void OnUsmapPathChanged(string value) => OnSourceProfileEdited();
+    partial void OnAesTextChanged(string value) => OnSourceProfileEdited();
+
+    private void OnSourceProfileEdited()
+    {
+        _sourceProfileSet = true;
+        ClearReport();
+    }
     partial void OnSearchChanged(string value) => ApplySearch();
     partial void OnErrorChanged(string value) => OnPropertyChanged(nameof(HasError));
     partial void OnDiagnosticsChanged(IReadOnlyList<string> value) => OnPropertyChanged(nameof(HasDiagnostics));
@@ -455,7 +479,7 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
         SaveBatchReconstructionCommand.NotifyCanExecuteChanged();
         RecoverProjectCommand.NotifyCanExecuteChanged();
         NotifyLinkedReconstructionAvailability();
-        UseExportCommand.NotifyCanExecuteChanged();
+        RefreshExportSourceAvailability();
     }
 
     public void Dispose()

@@ -1,3 +1,4 @@
+using CUE4Parse.FileProvider.Objects;
 using UEBulkExport.Gui.Services;
 using UEBulkExport.Gui.ViewModels;
 
@@ -71,6 +72,35 @@ public sealed class ExportWorkflowTests
     }
 
     [Fact]
+    public async Task Plan_does_not_show_files_from_the_previous_export_result()
+    {
+        using var fixture = new Fixture();
+        using var vm = fixture.Create();
+        Directory.CreateDirectory(vm.OutputPath);
+        File.WriteAllText(Path.Combine(vm.OutputPath, "UEBulkExport.log"), "Previous export log");
+        File.WriteAllText(Path.Combine(vm.OutputPath, "errors.csv"), "Previous export errors");
+        var export = vm.StartCommand.ExecuteAsync(null);
+        fixture.Backend.Complete(cancelled: false, failedInputPaths: ["Root/one.bin"]);
+        await export;
+
+        Assert.Equal(RunState.DoneWithErrors, vm.State);
+        Assert.True(vm.OutcomeWarning);
+        Assert.True(vm.CanOpenOutput);
+        Assert.True(vm.CanOpenLog);
+        Assert.True(vm.HasErrorsFile);
+        Assert.True(vm.CanPrepareFailedSelection);
+
+        await vm.DryRunCommand.ExecuteAsync(null);
+
+        Assert.True(vm.HasSummary);
+        Assert.False(vm.OutcomeWarning);
+        Assert.False(vm.CanOpenOutput);
+        Assert.False(vm.CanOpenLog);
+        Assert.False(vm.HasErrorsFile);
+        Assert.False(vm.CanPrepareFailedSelection);
+    }
+
+    [Fact]
     public void Changing_source_invalidates_both_browser_rows_and_export_selection()
     {
         using var fixture = new Fixture();
@@ -79,10 +109,11 @@ public sealed class ExportWorkflowTests
         vm.SourceChanged += browser.Clear;
         browser.Load(new ScanResult(vm.PaksPath, [], [new SyntheticGameFile("Root/one.bin")]));
         browser.Rows[0].IsChecked = true;
-        browser.ExportRequested += vm.SetSelection;
-        browser.ExportSelectedCommand.Execute(null);
+        browser.ExportReviewRequested += vm.SetSelection;
+        browser.ReviewExportCommand.Execute(null);
         Assert.True(vm.HasSelection);
         Assert.Contains("--paths-file", vm.CommandLine);
+        Assert.Equal(0, fixture.Backend.RunCount);
 
         vm.PaksPath = "different-source";
 
@@ -114,6 +145,132 @@ public sealed class ExportWorkflowTests
         Assert.True(vm.CanRescan);
         Assert.True(vm.RescanCommand.CanExecute(null));
         Assert.Empty(vm.ScanError);
+    }
+
+    [Fact]
+    public async Task Browser_handoff_rejects_an_index_from_an_older_source_profile()
+    {
+        using var fixture = new Fixture();
+        using var source = new TempDir();
+        source.File("fixture.pak");
+        using var vm = fixture.Create();
+        using var browser = new BrowserViewModel { Export = vm };
+        vm.SourceChanged += browser.Clear;
+        vm.Scanned += browser.Load;
+        var handoffs = 0;
+        browser.ExportReviewRequested += paths =>
+        {
+            Assert.True(vm.PrepareBrowserExport(paths));
+            handoffs++;
+        };
+        vm.PaksPath = source.Path;
+
+        var first = vm.AutoScanAsync();
+        await fixture.Backend.ScanStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        fixture.Backend.CompleteScan(source.Path, new SyntheticGameFile("Root/first.bin"));
+        await first;
+        browser.Rows[0].IsChecked = true;
+        Assert.True(browser.CanReviewExport);
+        browser.ReviewExportCommand.Execute(null);
+        Assert.Equal("Root/first.bin", Assert.Single(vm.SelectedPaths!));
+
+        vm.AesText = "synthetic input";
+        Assert.False(browser.CanReviewExport);
+        Assert.True(vm.HasStaleBrowserSelection);
+        Assert.False(vm.CanStart);
+
+        fixture.Backend.ScanStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var outdated = vm.AutoScanAsync();
+        await fixture.Backend.ScanStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        vm.SelectedGame = vm.Games.First(game => game != vm.SelectedGame);
+        fixture.Backend.CompleteScan(source.Path, new SyntheticGameFile("Root/outdated.bin"));
+        await outdated;
+        browser.ReviewExportCommand.Execute(null);
+        Assert.False(browser.CanReviewExport);
+        Assert.Equal(1, handoffs);
+
+        fixture.Backend.ScanStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var latest = vm.AutoScanAsync();
+        await fixture.Backend.ScanStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        fixture.Backend.CompleteScan(source.Path, new SyntheticGameFile("Root/latest.bin"));
+        await latest;
+        Assert.True(browser.CanReviewExport);
+        Assert.False(vm.CanStart);
+        browser.Rows[0].IsChecked = true;
+        browser.ReviewExportCommand.Execute(null);
+        Assert.Equal("Root/latest.bin", Assert.Single(vm.SelectedPaths!));
+        Assert.Equal(2, handoffs);
+        Assert.True(vm.CanStart);
+        Assert.Equal(0, fixture.Backend.RunCount);
+    }
+
+    [Fact]
+    public void Empty_explicit_selection_blocks_the_export_instead_of_selecting_everything()
+    {
+        using var fixture = new Fixture();
+        using var vm = fixture.Create();
+        vm.SetSelection(new HashSet<string>());
+        Assert.NotNull(vm.ToOptions().SelectedPaths);
+        Assert.Empty(vm.ToOptions().SelectedPaths!);
+        Assert.False(vm.StartCommand.CanExecute(null));
+        Assert.False(vm.DryRunCommand.CanExecute(null));
+        vm.ClearSelectionCommand.Execute(null);
+        Assert.Null(vm.ToOptions().SelectedPaths);
+        Assert.True(vm.StartCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public void Compare_handoff_displays_the_new_source_and_raw_scope_without_starting()
+    {
+        using var fixture = new Fixture();
+        using var vm = fixture.Create();
+        vm.SelectedMode = vm.Modes.Single(mode => mode.Mode == ExportMode.Full);
+        vm.SetFilter("older", "unwanted");
+        vm.UsmapPath = "old.usmap";
+        var after = new CompareSource("new-build", vm.SelectedGame.Value, []);
+        var result = new CompareResult(false, 1, 0, 0, 0, [], after.Path, vm.SelectedGame.Value, true);
+
+        Assert.False(vm.PrepareComparedExport(result, after, new HashSet<string>()));
+        Assert.True(vm.PrepareComparedExport(result, after, new HashSet<string> { "Root/changed.bin" }));
+
+        Assert.Equal("new-build", vm.PaksPath);
+        Assert.Equal(ExportMode.Raw, vm.SelectedMode.Mode);
+        Assert.True(vm.ShowSelectionCard);
+        Assert.Equal(UEBulkExport.Gui.Localization.Loc.Instance.Format(
+            "Export.Selection.Compare", vm.PaksPath, vm.SelectedMode.Title), vm.SelectionContext);
+        Assert.Equal("Root/changed.bin", Assert.Single(vm.SelectedPaths!));
+        Assert.False(vm.HasSelectionFilters);
+        Assert.Empty(vm.UsmapPath);
+        Assert.Equal(0, fixture.Backend.RunCount);
+    }
+
+    [Fact]
+    public async Task Shared_tool_paths_are_live_until_an_export_captures_its_effective_options()
+    {
+        var settings = new AppSettings { RememberPaths = false, FFmpegPath = "shared-first.exe" };
+        using var fixture = new Fixture();
+        using var vm = fixture.Create(settings: settings);
+        Assert.Empty(vm.FFmpegPath);
+        Assert.Equal("shared-first.exe", vm.ToOptions().FFmpegPath);
+
+        settings.FFmpegPath = "shared-second.exe";
+        vm.RefreshToolDefaults();
+        Assert.Contains("shared-second.exe", vm.CommandLine);
+        vm.FFmpegPath = "local.exe";
+        Assert.Equal("local.exe", vm.ToOptions().FFmpegPath);
+        vm.FFmpegPath = "";
+        var first = vm.StartCommand.ExecuteAsync(null);
+        Assert.Equal("shared-second.exe", fixture.Backend.Options!.FFmpegPath);
+        settings.FFmpegPath = "shared-third.exe";
+        vm.RefreshToolDefaults();
+        Assert.Equal("shared-third.exe", vm.ToOptions().FFmpegPath);
+        vm.CancelCommand.Execute(null);
+        await first;
+
+        var resumed = vm.ContinuePreviousCommand.ExecuteAsync(null);
+        Assert.Equal("shared-second.exe", fixture.Backend.Options!.FFmpegPath);
+        fixture.Backend.Complete(cancelled: false);
+        await resumed;
     }
 
     [Fact]
@@ -331,9 +488,9 @@ public sealed class ExportWorkflowTests
     {
         public string Root { get; } = Path.Combine(Path.GetTempPath(), "uebulkexport-workflow-" + Guid.NewGuid().ToString("N"));
         public FakeBackend Backend { get; } = new();
-        public ExportViewModel Create(Action<Action>? post = null)
+        public ExportViewModel Create(Action<Action>? post = null, AppSettings? settings = null)
         {
-            var vm = new ExportViewModel(new AppSettings { RememberPaths = false }, Backend,
+            var vm = new ExportViewModel(settings ?? new AppSettings { RememberPaths = false }, Backend,
                 post ?? (action => action()), autoScan: false, persistPreferences: false, trackPerformance: false)
                 { PaksPath = "synthetic-source", OutputPath = Path.Combine(Root, "output") };
             vm.SelectedMode = vm.Modes.Single(m => m.Mode == ExportMode.Raw);
@@ -355,14 +512,15 @@ public sealed class ExportWorkflowTests
         public AssetSampleRequest? SampleRequest { get; private set; }
         public int CancelCount { get; private set; }
         public int RunCount { get; private set; }
-        public TaskCompletionSource ScanStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ScanStarted { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<ScanResult> ScanAsync(Options options)
         {
             _scanCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
             ScanStarted.TrySetResult();
             return _scanCompletion.Task;
         }
-        public void CompleteScan(string source) => _scanCompletion!.TrySetResult(new ScanResult(source, [], []));
+        public void CompleteScan(string source, params GameFile[] files) =>
+            _scanCompletion!.TrySetResult(new ScanResult(source, [], files));
         public Task<ExportPlan> DryRunAsync(Options options)
         {
             PlanOptions = options;

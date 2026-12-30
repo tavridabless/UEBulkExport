@@ -139,6 +139,8 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     private bool _cachedScopeIncludesSubfolders;
     private bool _scopeDirty = true;
     private bool _changingSort;
+    private long _loadedScanGeneration;
+    private ExportViewModel? _export;
 
     public ObservableCollection<FolderNode> Roots { get; } = [];
     public ObservableCollection<FolderNode> Breadcrumb { get; } = [];
@@ -159,36 +161,62 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] private FolderNode? _selectedFolder;
     [ObservableProperty] private BrowserRow? _focusedRow;
-    [ObservableProperty] private FilterChip _chip;
-    [ObservableProperty] private string _search = "";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowFilterScopeHint))]
+    private FilterChip _chip;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowFilterScopeHint))]
+    private string _search = "";
     [ObservableProperty] private bool _includeSubfolders;
     [ObservableProperty] private BrowserSortField _sortField;
     [ObservableProperty] private bool _sortDescending;
     [ObservableProperty] private string _clipboardStatus = "";
-    [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ReviewExportCommand))]
-    private bool _hasData;
+    [ObservableProperty] private bool _hasData;
     [ObservableProperty] private string _totalSummary = "";
-    [ObservableProperty] private int _selectedCount;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCheckedPaths))]
+    private int _selectedCount;
     [ObservableProperty] private int _excludedCount;
 
-    /// <summary>The export form, for the destination shown in the details panel.</summary>
-    public ExportViewModel? Export { get; set; }
-
-    /// <summary>Raised by the export button: the paths to export, or null for the whole container.</summary>
-    public event Action<IReadOnlySet<string>?>? ExportRequested;
+    /// <summary>The export form that owns this browser's indexed source.</summary>
+    public ExportViewModel? Export
+    {
+        get => _export;
+        set
+        {
+            if (ReferenceEquals(_export, value)) return;
+            if (_export is not null) _export.PropertyChanged -= OnExportPropertyChanged;
+            _export = value;
+            if (_export is not null) _export.PropertyChanged += OnExportPropertyChanged;
+            OnPropertyChanged(nameof(Export));
+            RefreshSourceState();
+        }
+    }
 
     /// <summary>Opens the export form with a snapshot of the current scope.</summary>
     public event Action<IReadOnlySet<string>?>? ExportReviewRequested;
+    internal event Action<ExportField>? SourceRequested;
+
+    public bool HasCurrentData => HasData &&
+        (Export is null || Export.HasCurrentIndex && _loadedScanGeneration == Export.ScanGeneration);
+    public bool HasCurrentEntries => HasCurrentData && _all.Count > 0;
+    public bool CanReviewExport => HasCurrentEntries && Export?.CanRun != false && ExportPathCount > 0;
+    public bool CanFixAes => HasCurrentData && Containers.Any(c => c.IsLocked);
+    public bool CanRetryIndex => !HasCurrentData && Export?.CanRescan == true;
+    public bool HasNoExportPaths => HasCurrentEntries && ExportPathCount == 0;
+    public string SourceStatus => HasCurrentData ? L["Browser.NoEntries"]
+        : Export is { ShowScanLine: true } export ? export.ScanText : L["Browser.NotScanned"];
+    public bool ShowFilterScopeHint => !string.IsNullOrWhiteSpace(Search) || !ReferenceEquals(Chip, Chips[0]);
 
     public bool HasSelection => SelectedCount > 0 || ExcludedCount > 0;
-    public string SelectedCountText => L.Format("Browser.SelectedCount", SelectedCount);
-    public string SelectedSubText => L.Format("Browser.SelectedSub", ExcludedCount);
-    public string ExportButtonText => SelectedCount > 0 ? L["Browser.ExportSelected"]
-        : ExcludedCount > 0 ? L["Browser.ExportRemaining"] : L["Browser.ExportAll"];
+    public bool HasCheckedPaths => SelectedCount > 0;
+    private int ExportPathCount => SelectedCount > 0 ? SelectedCount : _all.Count - ExcludedCount;
+    public string ExportScopeText => L.Format(SelectedCount > 0 ? "Browser.Scope.Selected"
+        : ExcludedCount > 0 ? "Browser.Scope.Remaining" : "Browser.Scope.All", ExportPathCount);
     public int MatchingRowCount => _matchingRowCount;
     public int PageNumber => _pageIndex + 1;
     public int PageCount => Math.Max(1, (_matchingRowCount - 1) / MaxRows + 1);
+    public bool HasMultiplePages => PageCount > 1;
     public bool HasPreviousPage => _pageIndex > 0;
     public bool HasNextPage => (long)(_pageIndex + 1) * MaxRows < _matchingRowCount;
     public string PagingSummary => L.Format("Browser.Paging.Summary", Rows.Count, MatchingRowCount, PageNumber, PageCount);
@@ -225,6 +253,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     public string DetailExtension => FocusedRow?.File is { } f ? "." + f.Extension.ToLowerInvariant() : "";
     public string DetailPath => FocusedRow?.Path ?? "";
     public string DetailContainer => ContainerOf(FocusedRow?.File) ?? (Containers.Count == 1 ? Containers[0].Name : "");
+    public bool HasDetailContainer => DetailContainer.Length > 0;
 
     /// <summary>Pak and IoStore entries both expose their reader as "Vfs"; resolved by name to stay off the concrete types.</summary>
     private static string? ContainerOf(GameFile? file)
@@ -246,6 +275,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     public void Load(ScanResult scan)
     {
         Clear();
+        _loadedScanGeneration = Export?.ScanGeneration ?? 0;
         _all = scan.Files;
 
         foreach (var c in scan.Containers.OrderBy(c => c.IsLocked).ThenBy(c => c.Name))
@@ -261,8 +291,35 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
 
         TotalSummary = L.Format("Browser.Total", listing.TotalCount, Format.Bytes(listing.TotalBytes));
         OnPropertyChanged(nameof(LockedContainersSummary));
+        OnPropertyChanged(nameof(ExportScopeText));
         HasData = true;
         SelectedFolder = Roots.FirstOrDefault();
+    }
+
+    partial void OnHasDataChanged(bool value) => RefreshSourceState();
+
+    private void OnExportPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ExportViewModel.HasCurrentIndex) or nameof(ExportViewModel.CanRun) or
+            nameof(ExportViewModel.ScanText) or nameof(ExportViewModel.CanRescan))
+            RefreshSourceState();
+    }
+
+    private void RefreshSourceState()
+    {
+        OnPropertyChanged(nameof(HasCurrentData));
+        OnPropertyChanged(nameof(HasCurrentEntries));
+        OnPropertyChanged(nameof(CanFixAes));
+        OnPropertyChanged(nameof(CanRetryIndex));
+        OnPropertyChanged(nameof(SourceStatus));
+        RefreshReviewAvailability();
+    }
+
+    private void RefreshReviewAvailability()
+    {
+        OnPropertyChanged(nameof(CanReviewExport));
+        OnPropertyChanged(nameof(HasNoExportPaths));
+        ReviewExportCommand.NotifyCanExecuteChanged();
     }
 
     public void Clear()
@@ -552,6 +609,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(MatchingRowCount));
         OnPropertyChanged(nameof(PageNumber));
         OnPropertyChanged(nameof(PageCount));
+        OnPropertyChanged(nameof(HasMultiplePages));
         OnPropertyChanged(nameof(HasPreviousPage));
         OnPropertyChanged(nameof(HasNextPage));
         OnPropertyChanged(nameof(PagingSummary));
@@ -616,10 +674,9 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     private void RefreshSelectionTexts()
     {
         OnPropertyChanged(nameof(HasSelection));
-        OnPropertyChanged(nameof(SelectedCountText));
-        OnPropertyChanged(nameof(SelectedSubText));
-        OnPropertyChanged(nameof(ExportButtonText));
+        OnPropertyChanged(nameof(ExportScopeText));
         OnPropertyChanged(nameof(VisibleSelectionSummary));
+        RefreshReviewAvailability();
     }
 
     private void RefreshDetails()
@@ -633,6 +690,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(DetailHasExtension));
         OnPropertyChanged(nameof(DetailPath));
         OnPropertyChanged(nameof(DetailContainer));
+        OnPropertyChanged(nameof(HasDetailContainer));
         OnPropertyChanged(nameof(DetailEngine));
     }
 
@@ -695,12 +753,17 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void ExportSelected() => ExportRequested?.Invoke(GetExportPaths());
+    private void OpenSource() => SourceRequested?.Invoke(ExportField.Source);
 
-    [RelayCommand(CanExecute = nameof(HasData))]
+    [RelayCommand]
+    private void FixAes() => SourceRequested?.Invoke(ExportField.Aes);
+
+    [RelayCommand(CanExecute = nameof(CanReviewExport))]
     private void ReviewExport()
     {
-        if (HasData) ExportReviewRequested?.Invoke(GetExportPaths());
+        if (!CanReviewExport) return;
+        var paths = GetExportPaths();
+        if (paths is not { Count: 0 }) ExportReviewRequested?.Invoke(paths);
     }
 
     private IReadOnlySet<string>? GetExportPaths()
@@ -711,9 +774,6 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
             ? _all.Select(f => f.Path).Where(p => !_excluded.Contains(p)).ToHashSet(StringComparer.OrdinalIgnoreCase)
             : null;
     }
-
-    [RelayCommand]
-    private void BrowseOutput() => Export?.BrowseOutputCommand.Execute(null);
 
     private void RefreshLanguage()
     {
@@ -726,8 +786,13 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(PagingSummary));
         OnPropertyChanged(nameof(MatchesSummary));
         OnPropertyChanged(nameof(LockedContainersSummary));
+        RefreshSourceState();
         NotifySort();
     }
 
-    public void Dispose() => Loc.Instance.LanguageChanged -= RefreshLanguage;
+    public void Dispose()
+    {
+        Loc.Instance.LanguageChanged -= RefreshLanguage;
+        Export = null;
+    }
 }

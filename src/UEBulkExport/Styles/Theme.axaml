@@ -7,6 +7,12 @@
     control templates.
   -->
   <Styles.Resources>
+    <Template x:Key="KeyboardFocusAdorner">
+      <Border BorderBrush="{DynamicResource Brush.Link}" BorderThickness="2" CornerRadius="5"
+              IsHitTestVisible="False">
+        <Border BorderBrush="{DynamicResource Brush.SurfaceSolid}" BorderThickness="1" CornerRadius="3" />
+      </Border>
+    </Template>
     <StaticResource x:Key="ButtonBackground" ResourceKey="Brush.Field" />
     <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="Brush.FieldHover" />
     <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="Brush.Selection" />
@@ -88,6 +94,9 @@
     <Setter Property="TextWrapping" Value="Wrap" />
     <Setter Property="Margin" Value="0,2,0,12" />
   </Style>
+  <Style Selector="TextBlock.CardTitle.OutcomeWarning">
+    <Setter Property="Foreground" Value="{DynamicResource Brush.WarningText}" />
+  </Style>
 
   <!-- Form rows -->
   <Style Selector="TextBlock.Label">
@@ -104,7 +113,7 @@
   </Style>
   <Style Selector="TextBlock.Warning">
     <Setter Property="FontSize" Value="12" />
-    <Setter Property="Foreground" Value="{DynamicResource Brush.Warning}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.WarningText}" />
     <Setter Property="TextWrapping" Value="Wrap" />
     <Setter Property="Margin" Value="0,6,0,0" />
   </Style>
@@ -116,7 +125,7 @@
     <Setter Property="Foreground" Value="{DynamicResource Brush.TextMuted}" />
   </Style>
   <Style Selector="TextBlock.Success">
-    <Setter Property="Foreground" Value="{DynamicResource Brush.Success}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.SuccessText}" />
   </Style>
 
   <!-- Status lines under a field: what the program found, in one short sentence -->
@@ -127,7 +136,7 @@
     <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
   </Style>
   <Style Selector="TextBlock.Status.Warning">
-    <Setter Property="Foreground" Value="{DynamicResource Brush.Warning}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.WarningText}" />
     <Setter Property="Margin" Value="0" />
     <Setter Property="FontSize" Value="13" />
   </Style>
@@ -185,7 +194,7 @@
     <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}" />
   </Style>
   <Style Selector="TextBlock.SectionState.Attention">
-    <Setter Property="Foreground" Value="{DynamicResource Brush.Warning}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.WarningText}" />
   </Style>
 
   <!-- Performance panel: tiles, keys, charts and load meters -->
@@ -310,6 +319,10 @@
     <Setter Property="HorizontalAlignment" Value="Stretch" />
   </Style>
 
+  <Style Selector="Button, TextBox, ComboBox, CheckBox, ToggleSwitch, ListBoxItem, TreeViewItem, TabItem">
+    <Setter Property="FocusAdorner" Value="{StaticResource KeyboardFocusAdorner}" />
+  </Style>
+
   <!-- Buttons: frosted by default, a luminous gradient for the one action that matters -->
   <Style Selector="Button">
     <Setter Property="MinHeight" Value="36" />
@@ -329,17 +342,17 @@
   <Style Selector="Button.Primary:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource Brush.AccentGradient}" />
     <Setter Property="Foreground" Value="{DynamicResource Brush.AccentText}" />
-    <Setter Property="Opacity" Value="0.92" />
+    <Setter Property="Opacity" Value="0.95" />
   </Style>
   <Style Selector="Button.Primary:pressed /template/ ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource Brush.AccentGradient}" />
     <Setter Property="Foreground" Value="{DynamicResource Brush.AccentText}" />
-    <Setter Property="Opacity" Value="0.82" />
+    <Setter Property="Opacity" Value="0.93" />
+    <Setter Property="BoxShadow" Value="none" />
   </Style>
   <Style Selector="Button.Primary:disabled /template/ ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource Brush.AccentGradient}" />
-    <Setter Property="Foreground" Value="{DynamicResource Brush.AccentText}" />
-    <Setter Property="Opacity" Value="0.45" />
+    <Setter Property="Background" Value="{DynamicResource Brush.Field}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.TextMuted}" />
     <Setter Property="BoxShadow" Value="none" />
   </Style>
   <Style Selector="Button.Danger">
@@ -348,14 +361,14 @@
   <Style Selector="Button.Link">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.Link}" />
     <Setter Property="Padding" Value="0" />
     <Setter Property="MinHeight" Value="0" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
   <Style Selector="Button.Link:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="Transparent" />
-    <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.Link}" />
     <Setter Property="TextBlock.TextDecorations" Value="Underline" />
   </Style>
   <!-- Quiet icon buttons in the title and tool bars -->

@@ -14,6 +14,7 @@
       <Setter Property="MinHeight" Value="36" />
       <Setter Property="CornerRadius" Value="6" />
       <Setter Property="Margin" Value="0,1" />
+      <Setter Property="AutomationProperties.Name" Value="{ReflectionBinding Path}" />
     </Style>
     <Style Selector="ListBox.Rows ListBoxItem:selected /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource Brush.AccentSoft}" />
@@ -22,27 +23,45 @@
       <Setter Property="Opacity" Value="0.45" />
       <Setter Property="TextDecorations" Value="Strikethrough" />
     </Style>
+    <Style Selector="Border.CompactDetails TextBox">
+      <Setter Property="MinHeight" Value="30" />
+      <Setter Property="Padding" Value="8,4" />
+    </Style>
+    <Style Selector="Border.CompactDetails TextBlock.Label">
+      <Setter Property="Margin" Value="0" />
+    </Style>
   </UserControl.Styles>
 
   <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="28,24,28,20">
 
     <StackPanel Grid.Row="0" Margin="0,0,0,14">
       <TextBlock Classes="PageTitle" Text="{loc:Tr Browser.Title}" />
-      <TextBlock Classes="PageSubtitle" Text="{loc:Tr Browser.Subtitle}" />
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" IsVisible="{Binding Export.HasSource}">
+        <TextBlock Text="{Binding Export.PaksPath}" Classes="Hint" TextTrimming="CharacterEllipsis"
+                   ToolTip.Tip="{Binding Export.PaksPath}" VerticalAlignment="Center" />
+        <Button Grid.Column="1" Classes="Link" Content="{loc:Tr Browser.ChangeSource}" Command="{Binding OpenSourceCommand}" />
+      </Grid>
     </StackPanel>
 
     <!-- Empty state -->
-    <Border Grid.Row="2" Classes="Card" IsVisible="{Binding !HasData}" VerticalAlignment="Top">
-      <Panel>
-        <TextBlock Text="{loc:Tr Browser.NotScanned}" IsVisible="{Binding !Export.ShowScanLine, FallbackValue=True}"
-                   TextWrapping="Wrap" Classes="Muted" />
-        <TextBlock Text="{Binding Export.ScanText}" IsVisible="{Binding Export.ShowScanLine, FallbackValue=False}"
-                   TextWrapping="Wrap" Classes="Muted" />
-      </Panel>
+    <Border Grid.Row="2" Classes="Card" IsVisible="{Binding !HasCurrentEntries}" VerticalAlignment="Top">
+      <StackPanel Spacing="8">
+        <TextBlock Text="{Binding SourceStatus}" TextWrapping="Wrap" Classes="Muted" />
+        <TextBlock Text="{Binding LockedContainersSummary}" Classes="Warning" TextWrapping="Wrap"
+                   IsVisible="{Binding CanFixAes}" />
+        <WrapPanel>
+          <Button Classes="Primary" Content="{loc:Tr Browser.ChooseSource}" Command="{Binding OpenSourceCommand}"
+                  IsVisible="{Binding !Export.HasSource}" Margin="0,0,8,0" />
+          <Button Classes="Primary" Content="{loc:Tr Export.Aes.Add}" Command="{Binding FixAesCommand}"
+                  IsVisible="{Binding CanFixAes}" Margin="0,0,8,0" />
+          <Button Content="{loc:Tr Export.Scan.Retry}" Command="{Binding Export.RescanCommand}"
+                  IsVisible="{Binding CanRetryIndex}" />
+        </WrapPanel>
+      </StackPanel>
     </Border>
 
     <!-- Toolbar: path, search and scope -->
-    <Border Grid.Row="1" Classes="Card" Padding="14,10" Margin="0,0,0,12" IsVisible="{Binding HasData}">
+    <Border Grid.Row="1" Classes="Card" Padding="14,10" Margin="0,0,0,12" IsVisible="{Binding HasCurrentEntries}">
       <Grid RowDefinitions="Auto,Auto,Auto" ColumnDefinitions="*,Auto" ColumnSpacing="14" RowSpacing="8">
         <ScrollViewer Grid.Column="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
           <ItemsControl ItemsSource="{Binding Breadcrumb}" VerticalAlignment="Center">
@@ -80,12 +99,15 @@
                     Margin="0,0,14,0" ToolTip.Tip="{loc:Tr Browser.Search.Descendants.Hint}" />
           <TextBlock Text="{Binding MatchesSummary}" Classes="Muted" FontSize="12" VerticalAlignment="Center" />
         </WrapPanel>
-        <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Text="{Binding LockedContainersSummary}" Classes="Warning" TextWrapping="Wrap"
-                   IsVisible="{Binding LockedContainersSummary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <Grid Grid.Row="2" Grid.ColumnSpan="2" ColumnDefinitions="*,Auto" ColumnSpacing="10" IsVisible="{Binding CanFixAes}">
+          <TextBlock Text="{Binding LockedContainersSummary}" Classes="Warning" TextWrapping="Wrap" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="Link" Content="{loc:Tr Export.Aes.Add}" Command="{Binding FixAesCommand}" />
+        </Grid>
       </Grid>
     </Border>
 
-    <Grid x:Name="BrowserPanes" Grid.Row="2" ColumnDefinitions="160,10,*,10,190" IsVisible="{Binding HasData}">
+    <Grid x:Name="BrowserPanes" Grid.Row="2" ColumnDefinitions="160,10,*,10,190" RowDefinitions="*,Auto"
+          IsVisible="{Binding HasCurrentEntries}">
 
       <!-- Folder tree -->
       <Border Grid.Column="0" Classes="Card" Padding="0">
@@ -119,11 +141,14 @@
           </Grid>
 
           <ListBox Grid.Row="1" Classes="Rows" ItemsSource="{Binding Rows}" SelectedItem="{Binding FocusedRow}"
+                   AutomationProperties.Name="{loc:Tr Browser.Rows.Label}" AutomationProperties.HelpText="{loc:Tr Browser.Rows.Keys}"
+                   KeyboardNavigation.TabNavigation="Once"
                    Margin="8,0,8,8" Background="Transparent" DoubleTapped="OnRowDoubleTapped" KeyDown="OnRowKeyDown">
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:BrowserRow">
                 <Grid ColumnDefinitions="34,22,*,60,90">
                   <CheckBox Grid.Column="0" IsChecked="{Binding IsChecked}" MinWidth="0" Padding="0" Margin="0"
+                            IsTabStop="False"
                             HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.Name="{Binding Name}" />
                   <PathIcon Grid.Column="1" Width="14" Height="14" VerticalAlignment="Center"
                             Foreground="{DynamicResource Brush.Accent}" IsVisible="{Binding IsFolder}"
@@ -143,7 +168,8 @@
           </ListBox>
           <TextBlock Grid.Row="1" Text="{loc:Tr Browser.Empty}" Classes="Muted" HorizontalAlignment="Center" VerticalAlignment="Center"
                      IsVisible="{Binding !Rows.Count}" />
-          <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="18,8,18,12">
+          <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="18,4,18,8"
+                IsVisible="{Binding HasMultiplePages}">
             <TextBlock Text="{Binding PagingSummary}" Classes="Muted" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" />
             <Button Grid.Column="1" Padding="8,6" Content="{loc:Tr Browser.Paging.Previous}" Command="{Binding PreviousPageCommand}" />
             <Button Grid.Column="2" Padding="8,6" Content="{loc:Tr Browser.Paging.Next}" Command="{Binding NextPageCommand}" />
@@ -157,80 +183,83 @@
           <TextBlock Text="{loc:Tr Browser.Details.Empty}" Classes="Muted" TextWrapping="Wrap" TextAlignment="Center"
                      VerticalAlignment="Center" IsVisible="{Binding !HasDetail}" />
 
-          <ScrollViewer IsVisible="{Binding HasDetail}">
-            <StackPanel Spacing="10">
-              <TextBlock Text="{Binding DetailName}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
-              <TextBlock Text="{Binding DetailKind}" Classes="Muted" FontSize="12" />
-              <Button Content="{loc:Tr Common.OpenFolder}" IsVisible="{Binding DetailIsFolder}"
-                      Command="{Binding OpenRowCommand}" CommandParameter="{Binding FocusedRow}" />
+          <ScrollViewer IsVisible="{Binding HasDetail}" HorizontalScrollBarVisibility="Disabled">
+            <Grid x:Name="DetailsFields" ColumnDefinitions="*,0" RowDefinitions="Auto,Auto" RowSpacing="4">
+              <StackPanel Spacing="6">
+                <TextBlock Text="{Binding DetailName}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
+                <TextBlock Text="{Binding DetailKind}" Classes="Muted" FontSize="12" />
+                <Button Content="{loc:Tr Common.OpenFolder}" IsVisible="{Binding DetailIsFolder}"
+                        Command="{Binding OpenRowCommand}" CommandParameter="{Binding FocusedRow}" />
 
-              <WrapPanel>
-                <Border Classes="Tag" IsVisible="{Binding DetailHasExtension}"><TextBlock Text="{Binding DetailExtension}" /></Border>
-                <Border Classes="Tag"><TextBlock Text="{Binding DetailSize}" /></Border>
-                <Border Classes="Tag"><TextBlock Text="{Binding DetailEngine}" /></Border>
-              </WrapPanel>
+                <WrapPanel>
+                  <Border Classes="Tag" IsVisible="{Binding DetailHasExtension}"><TextBlock Text="{Binding DetailExtension}" /></Border>
+                  <Border Classes="Tag"><TextBlock Text="{Binding DetailSize}" /></Border>
+                  <Border Classes="Tag" IsVisible="{Binding DetailEngine, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                    <TextBlock Text="{Binding DetailEngine}" />
+                  </Border>
+                </WrapPanel>
+              </StackPanel>
 
-              <TextBlock Classes="Label" Text="{loc:Tr Browser.Details.Path}" Margin="0,6,0,4" />
-              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                <TextBox Text="{Binding DetailPath}" IsReadOnly="True" Classes="Mono"
-                         AutomationProperties.Name="{loc:Tr Browser.Details.Path}" />
-                <Button Grid.Column="1" Padding="8" MinHeight="0" ToolTip.Tip="{loc:Tr Common.Copy}"
-                        AutomationProperties.Name="{loc:Tr Common.Copy}" Click="OnCopyPath">
-                  <Path Width="14" Height="14" Stretch="Uniform" StrokeThickness="1.6" StrokeJoin="Round" StrokeLineCap="Round"
-                        Stroke="{DynamicResource Brush.Text}"
-                        Data="M9 9 L9 5 A1 1 0 0 1 10 4 L19 4 A1 1 0 0 1 20 5 L20 14 A1 1 0 0 1 19 15 L15 15 M5 9 L14 9 A1 1 0 0 1 15 10 L15 19 A1 1 0 0 1 14 20 L5 20 A1 1 0 0 1 4 19 L4 10 A1 1 0 0 1 5 9 Z" />
-                </Button>
-              </Grid>
-              <TextBlock Text="{Binding ClipboardStatus}" Classes="Muted" FontSize="12" TextWrapping="Wrap" />
+              <StackPanel x:Name="DetailsPaths" Grid.Row="1" Spacing="4">
+                <TextBlock Classes="Label" Text="{loc:Tr Browser.Details.Path}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                  <TextBox Text="{Binding DetailPath}" IsReadOnly="True" Classes="Mono"
+                           AutomationProperties.Name="{loc:Tr Browser.Details.Path}" />
+                  <Button Grid.Column="1" Padding="8" MinHeight="0" ToolTip.Tip="{loc:Tr Common.Copy}"
+                          AutomationProperties.Name="{loc:Tr Common.Copy}" Click="OnCopyPath">
+                    <Path Width="14" Height="14" Stretch="Uniform" StrokeThickness="1.6" StrokeJoin="Round" StrokeLineCap="Round"
+                          Stroke="{DynamicResource Brush.Text}"
+                          Data="M9 9 L9 5 A1 1 0 0 1 10 4 L19 4 A1 1 0 0 1 20 5 L20 14 A1 1 0 0 1 19 15 L15 15 M5 9 L14 9 A1 1 0 0 1 15 10 L15 19 A1 1 0 0 1 14 20 L5 20 A1 1 0 0 1 4 19 L4 10 A1 1 0 0 1 5 9 Z" />
+                  </Button>
+                </Grid>
+                <TextBlock Text="{Binding ClipboardStatus}" Classes="Muted" FontSize="12" TextWrapping="Wrap"
+                           IsVisible="{Binding ClipboardStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 
-              <TextBlock Classes="Label" Text="{loc:Tr Browser.Details.Container}" Margin="0,4,0,4" />
-              <TextBox Text="{Binding DetailContainer}" IsReadOnly="True"
-                       AutomationProperties.Name="{loc:Tr Browser.Details.Container}" />
+                <StackPanel IsVisible="{Binding HasDetailContainer}">
+                  <TextBlock Classes="Label" Text="{loc:Tr Browser.Details.Container}" />
+                  <TextBox Text="{Binding DetailContainer}" IsReadOnly="True" ToolTip.Tip="{Binding DetailContainer}"
+                           AutomationProperties.Name="{loc:Tr Browser.Details.Container}" />
+                </StackPanel>
 
-              <TextBlock Classes="Label" Text="{loc:Tr Browser.Details.Output}" Margin="0,4,0,4" />
-              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                <TextBox Text="{Binding Export.OutputPath}" Watermark="{loc:Tr Export.Out.Placeholder}"
-                         AutomationProperties.Name="{loc:Tr Browser.Details.Output}" />
-                <Button Grid.Column="1" Padding="8" MinHeight="0" Command="{Binding BrowseOutputCommand}"
-                        ToolTip.Tip="{loc:Tr Common.BrowseFolder}" AutomationProperties.Name="{loc:Tr Common.BrowseFolder}">
-                  <PathIcon Width="13" Height="13" Data="M3 6 A2 2 0 0 1 5 4 L9 4 L11 6 L19 6 A2 2 0 0 1 21 8 L21 18 A2 2 0 0 1 19 20 L5 20 A2 2 0 0 1 3 18 Z" />
-                </Button>
-              </Grid>
-            </StackPanel>
+              </StackPanel>
+            </Grid>
           </ScrollViewer>
         </Grid>
       </Border>
     </Grid>
 
     <!-- Action bar -->
-    <Border Grid.Row="3" Classes="Card" Padding="16,12" Margin="0,12,0,0" IsVisible="{Binding HasData}">
-      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+    <Border Grid.Row="3" Classes="Card" Padding="16,12" Margin="0,12,0,0" IsVisible="{Binding HasCurrentEntries}">
+      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8">
         <StackPanel VerticalAlignment="Center">
-          <TextBlock Text="{Binding SelectedCountText}" FontWeight="SemiBold" FontSize="14" />
-          <TextBlock Text="{Binding SelectedSubText}" Classes="Muted" FontSize="12" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding ExportScopeText}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap" />
           <TextBlock Text="{Binding VisibleSelectionSummary}" Classes="Muted" FontSize="12" TextWrapping="Wrap"
                      IsVisible="{Binding HasSelection}" />
+          <TextBlock Text="{loc:Tr Browser.FilterScopeHint}" Classes="Muted" FontSize="12" TextWrapping="Wrap"
+                     IsVisible="{Binding ShowFilterScopeHint}" />
+          <TextBlock Text="{loc:Tr Browser.NoExportPaths}" Classes="Warning" FontSize="12" TextWrapping="Wrap"
+                     IsVisible="{Binding HasNoExportPaths}" />
         </StackPanel>
-        <Button Grid.Column="1" Content="{loc:Tr Browser.Selection.Actions}" VerticalAlignment="Center">
-          <Button.Flyout>
-            <MenuFlyout>
-              <MenuItem Header="{loc:Tr Browser.SelectAll}" Command="{Binding SelectAllShownCommand}" />
-              <MenuItem Header="{loc:Tr Browser.SelectMatches}" Command="{Binding SelectAllMatchesCommand}"
-                        ToolTip.Tip="{loc:Tr Browser.SelectMatches.Hint}" />
-              <MenuItem Header="{loc:Tr Browser.ClearSelection}" Command="{Binding ClearSelectionCommand}"
-                        IsEnabled="{Binding HasSelection}" />
-              <MenuItem Header="{loc:Tr Browser.Exclude}" Command="{Binding ExcludeCheckedCommand}"
-                        AutomationProperties.AutomationId="ExcludeButton" ToolTip.Tip="{loc:Tr Browser.Exclude.Hint}"
-                        IsEnabled="{Binding HasSelection}" />
-              <Separator />
-              <MenuItem Header="{Binding ExportButtonText}" Command="{Binding ExportSelectedCommand}"
-                        AutomationProperties.AutomationId="ExportSelectedButton" />
-            </MenuFlyout>
-          </Button.Flyout>
-        </Button>
-        <Button Grid.Column="2" VerticalAlignment="Center" AutomationProperties.AutomationId="ReviewBrowserExportButton"
-                Classes="Primary" Content="{loc:Tr Browser.ReviewExport}" Command="{Binding ReviewExportCommand}"
-                ToolTip.Tip="{loc:Tr Browser.ReviewExport.Hint}" AutomationProperties.HelpText="{loc:Tr Browser.ReviewExport.Hint}" />
+        <WrapPanel x:Name="BrowserActions" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+          <Button Content="{loc:Tr Browser.Selection.Actions}" Margin="0,0,8,4">
+            <Button.Flyout>
+              <MenuFlyout>
+                <MenuItem Header="{loc:Tr Browser.SelectAll}" Command="{Binding SelectAllShownCommand}"
+                          ToolTip.Tip="{loc:Tr Browser.SelectAll.Hint}" />
+                <MenuItem Header="{loc:Tr Browser.SelectMatches}" Command="{Binding SelectAllMatchesCommand}"
+                          ToolTip.Tip="{loc:Tr Browser.SelectMatches.Hint}" />
+                <MenuItem Header="{loc:Tr Browser.ClearSelection}" Command="{Binding ClearSelectionCommand}"
+                          IsEnabled="{Binding HasSelection}" />
+                <MenuItem Header="{loc:Tr Browser.Exclude}" Command="{Binding ExcludeCheckedCommand}"
+                          AutomationProperties.AutomationId="ExcludeButton" ToolTip.Tip="{loc:Tr Browser.Exclude.Hint}"
+                          IsEnabled="{Binding HasCheckedPaths}" />
+              </MenuFlyout>
+            </Button.Flyout>
+          </Button>
+          <Button Margin="0,0,0,4" AutomationProperties.AutomationId="ReviewBrowserExportButton"
+                  Classes="Primary" Content="{loc:Tr Browser.ReviewExport}" Command="{Binding ReviewExportCommand}"
+                  ToolTip.Tip="{loc:Tr Browser.ReviewExport.Hint}" AutomationProperties.HelpText="{loc:Tr Browser.ReviewExport.Hint}" />
+        </WrapPanel>
       </Grid>
     </Border>
   </Grid>

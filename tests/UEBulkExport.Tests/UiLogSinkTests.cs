@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Specialized;
+using UEBulkExport.Gui.Localization;
 using UEBulkExport.Gui.Services;
 using UEBulkExport.Gui.ViewModels;
 
@@ -108,6 +109,25 @@ public sealed class UiLogSinkTests
         Assert.Empty(vm.Visible);
         Assert.Equal(2, notifications);
         Assert.Equal(2, scrolls);
+    }
+
+    [Fact]
+    public void Empty_filtered_view_does_not_appear_to_be_an_empty_log()
+    {
+        var callbacks = new Queue<Action>();
+        var sink = new UiLogSink(callbacks.Enqueue);
+        using var vm = new LogViewModel(sink) { Filter = 2 };
+        Assert.Equal(Loc.Instance["Log.Empty"], vm.EmptyMessage);
+
+        sink.Write(Entry(0));
+        callbacks.Dequeue()();
+        Assert.True(vm.IsEmpty);
+        Assert.True(vm.HasEntries);
+        Assert.Equal(Loc.Instance["Log.NoFilterMatches"], vm.EmptyMessage);
+
+        vm.ClearCommand.Execute(null);
+        Assert.False(vm.HasEntries);
+        Assert.Equal(Loc.Instance["Log.Empty"], vm.EmptyMessage);
     }
 
     [Fact]

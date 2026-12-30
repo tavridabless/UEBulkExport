@@ -40,6 +40,35 @@ public sealed class BlueprintViewModelTests
     }
 
     [Fact]
+    public void Initial_source_is_a_snapshot_for_a_pristine_blueprint_form()
+    {
+        var source = new Options
+        {
+            PaksDirectory = "First",
+            Game = OtherProfile.Value,
+            SelectedPaths = new HashSet<string> { "Game/Blueprints/BP_Example.uasset" }
+        };
+        using var initial = new BlueprintViewModel([DefaultProfile, OtherProfile], () => source);
+        using var edited = new BlueprintViewModel([DefaultProfile, OtherProfile], () => source);
+        edited.UsmapPath = "manual.usmap";
+
+        initial.TryUseInitialExportSource();
+        edited.TryUseInitialExportSource();
+
+        Assert.Equal("First", initial.PaksPath);
+        Assert.Equal(OtherProfile, initial.Game);
+        Assert.Empty(initial.PackagePath);
+        Assert.Empty(edited.PaksPath);
+        Assert.Equal("manual.usmap", edited.UsmapPath);
+
+        source.PaksDirectory = "Second";
+        initial.TryUseInitialExportSource();
+        Assert.Equal("First", initial.PaksPath);
+        initial.UseExportSource();
+        Assert.Equal("Second", initial.PaksPath);
+    }
+
+    [Fact]
     public void New_source_clears_a_previous_exact_package_target()
     {
         using var model = new BlueprintViewModel([DefaultProfile], () => new Options());

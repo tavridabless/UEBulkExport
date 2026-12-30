@@ -13,16 +13,15 @@ public sealed class BrowserFeatureTests
     private static ScanResult Scan(params GameFile[] files) => new("synthetic", [], files);
 
     [Theory]
-    [InlineData(0, false, false)]
-    [InlineData(764, false, false)]
-    [InlineData(899.99, false, false)]
-    [InlineData(900, false, true)]
-    [InlineData(1200, false, true)]
-    [InlineData(764, true, true)]
-    [InlineData(1200, true, true)]
-    public void Empty_details_are_collapsed_on_narrow_views_but_a_focused_entry_restores_them(
-        double width, bool hasDetail, bool expected) =>
-        Assert.Equal(expected, BrowserView.ShouldShowDetails(width, hasDetail));
+    [InlineData(0, false, 0)]
+    [InlineData(764, false, 0)]
+    [InlineData(899.99, true, 2)]
+    [InlineData(900, false, 1)]
+    [InlineData(764, true, 2)]
+    [InlineData(1200, true, 1)]
+    public void Narrow_browser_uses_the_space_below_the_list_for_focused_details(
+        double width, bool hasDetail, int expected) =>
+        Assert.Equal((BrowserDetailsLayout)expected, BrowserView.GetDetailsLayout(width, hasDetail));
 
     [Fact]
     public void Recursive_search_is_opt_in_stays_inside_the_selected_tree_and_matches_paths()
@@ -115,8 +114,8 @@ public sealed class BrowserFeatureTests
         Assert.Equal(2, vm.Rows.Count);
         Assert.All(vm.Rows, r => Assert.True(r.IsChecked));
         IReadOnlySet<string>? selected = null;
-        vm.ExportRequested += paths => selected = paths;
-        vm.ExportSelectedCommand.Execute(null);
+        vm.ExportReviewRequested += paths => selected = paths;
+        vm.ReviewExportCommand.Execute(null);
         Assert.NotNull(selected);
         Assert.Equal(5002, selected.Count);
         Assert.DoesNotContain("Root/Sub/other.ini", selected);
@@ -222,13 +221,11 @@ public sealed class BrowserFeatureTests
     }
 
     [Fact]
-    public void Review_transfers_the_exact_scope_without_requesting_quick_export()
+    public void Review_transfers_the_exact_scope_shown_in_the_footer()
     {
         using var vm = new BrowserViewModel();
         var reviewed = new List<IReadOnlySet<string>?>();
-        var started = new List<IReadOnlySet<string>?>();
         vm.ExportReviewRequested += reviewed.Add;
-        vm.ExportRequested += started.Add;
         Assert.False(vm.ReviewExportCommand.CanExecute(null));
         vm.ReviewExportCommand.Execute(null);
         Assert.Empty(reviewed);
@@ -236,21 +233,41 @@ public sealed class BrowserFeatureTests
         vm.Load(Scan(new SyntheticGameFile("Root/a.bin"), new SyntheticGameFile("Root/b.bin"),
             new SyntheticGameFile("Root/c.bin")));
         Assert.True(vm.ReviewExportCommand.CanExecute(null));
+        Assert.Equal(Loc.Instance.Format("Browser.Scope.All", 3), vm.ExportScopeText);
         vm.ReviewExportCommand.Execute(null);
         Assert.Null(Assert.Single(reviewed));
 
         vm.Rows.Single(row => row.Name == "b.bin").IsChecked = true;
         vm.ExcludeCheckedCommand.Execute(null);
-        Assert.Equal(Loc.Instance["Browser.ExportRemaining"], vm.ExportButtonText);
+        Assert.Equal(Loc.Instance.Format("Browser.Scope.Remaining", 2), vm.ExportScopeText);
         vm.ReviewExportCommand.Execute(null);
         vm.Rows.Single(row => row.Name == "a.bin").IsChecked = true;
+        Assert.Equal(Loc.Instance.Format("Browser.Scope.Selected", 1), vm.ExportScopeText);
         vm.ReviewExportCommand.Execute(null);
 
-        Assert.Empty(started);
         Assert.True(reviewed[1]!.SetEquals(["Root/a.bin", "Root/c.bin"]));
         Assert.Equal("Root/a.bin", Assert.Single(reviewed[2]!));
-        vm.ExportSelectedCommand.Execute(null);
-        Assert.True(Assert.Single(started)!.SetEquals(reviewed[2]!));
+    }
+
+    [Fact]
+    public void Browser_does_not_transfer_an_empty_index_or_a_fully_excluded_scope()
+    {
+        using var vm = new BrowserViewModel();
+        var reviewed = new List<IReadOnlySet<string>?>();
+        vm.ExportReviewRequested += reviewed.Add;
+        vm.Load(Scan());
+        Assert.True(vm.HasCurrentData);
+        Assert.False(vm.HasCurrentEntries);
+        Assert.False(vm.ReviewExportCommand.CanExecute(null));
+        vm.ReviewExportCommand.Execute(null);
+
+        vm.Load(Scan(new SyntheticGameFile("Root/one.bin")));
+        vm.Rows[0].IsChecked = true;
+        vm.ExcludeCheckedCommand.Execute(null);
+        Assert.True(vm.HasNoExportPaths);
+        Assert.False(vm.ReviewExportCommand.CanExecute(null));
+        vm.ReviewExportCommand.Execute(null);
+        Assert.Empty(reviewed);
     }
 
     [Fact]

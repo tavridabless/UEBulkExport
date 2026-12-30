@@ -31,6 +31,8 @@
                    AutomationProperties.Name="{loc:Tr Blueprint.Package}" />
           <Button Grid.Column="1" Content="{loc:Tr Blueprint.Source.UseExport}" Command="{Binding UseExportCommand}" />
         </Grid>
+        <TextBlock Classes="Hint" Text="{loc:Tr Blueprint.Package.Scope}" TextWrapping="Wrap"
+                   IsVisible="{Binding PackagePath, Converter={x:Static StringConverters.IsNullOrEmpty}}" />
         <Expander Header="{loc:Tr Blueprint.Options}" IsExpanded="{Binding AdvancedOpen}">
           <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="8">
             <StackPanel>
@@ -66,7 +68,8 @@
                 AutomationProperties.AutomationId="SaveBlueprintReport" IsVisible="{Binding HasReport}" />
         <Button Grid.Column="2" Content="{loc:Tr Common.Cancel}" Command="{Binding CancelCommand}"
                 IsVisible="{Binding CanCancel}" />
-        <Button Grid.Column="3" Content="{loc:Tr Blueprint.Run}" Classes="Primary" Command="{Binding AnalyzeCommand}"
+        <Button Grid.Column="3" Content="{loc:Tr Blueprint.Run}" Classes.Primary="{Binding !CanRecoverProject}"
+                Command="{Binding AnalyzeCommand}" IsVisible="{Binding !IsBusy}"
                 AutomationProperties.AutomationId="AnalyzeBlueprint" />
       </Grid>
       <TextBlock Classes="Warning" Text="{Binding CoverageWarning}"
@@ -79,7 +82,8 @@
                   IsEnabled="{Binding CanEdit}" MinWidth="95" Margin="0,0,10,4"
                   ToolTip.Tip="{loc:Tr Blueprint.ProjectRecovery.Audio.Hint}"
                   AutomationProperties.Name="{loc:Tr Blueprint.ProjectRecovery.Audio}" />
-        <Button Content="{loc:Tr Blueprint.ProjectRecovery.Run}" Classes="Primary" Command="{Binding RecoverProjectCommand}"
+        <Button Content="{loc:Tr Blueprint.ProjectRecovery.Run}" Classes.Primary="{Binding CanRecoverProject}"
+                Command="{Binding RecoverProjectCommand}"
                 AutomationProperties.AutomationId="RecoverBlueprintProject"
                 ToolTip.Tip="{loc:Tr Blueprint.ProjectRecovery.Hint}" Margin="0,0,8,4" />
         <Button Content="{loc:Tr Blueprint.ProjectRecovery.Resume}" Command="{Binding ResumeProjectCommand}"

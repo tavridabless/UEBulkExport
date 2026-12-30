@@ -14,10 +14,37 @@ public sealed partial class ExportView : UserControl
         InitializeComponent();
         DataContextChanged += (_, _) =>
         {
-            if (_viewModel is not null) _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            if (_viewModel is not null)
+            {
+                _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+                _viewModel.FocusFieldRequested -= FocusField;
+            }
             _viewModel = DataContext as ExportViewModel;
-            if (_viewModel is not null) _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+            if (_viewModel is not null)
+            {
+                _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+                _viewModel.FocusFieldRequested += FocusField;
+            }
         };
+    }
+
+    private void FocusField(ExportField field)
+    {
+        if (field == ExportField.Mappings) MappingsSection.IsExpanded = true;
+        Control input = field switch
+        {
+            ExportField.Output => OutputPathBox,
+            ExportField.Engine => EngineBox,
+            ExportField.Aes => AesBox,
+            ExportField.Mappings => MappingsBox,
+            _ => SourcePathBox
+        };
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (TopLevel.GetTopLevel(input) is null || !input.IsEffectivelyVisible) return;
+            input.BringIntoView();
+            input.Focus();
+        }, DispatcherPriority.Background);
     }
 
     /// <summary>Show the outcome or newly applied selection on the long export form.</summary>
@@ -27,14 +54,11 @@ public sealed partial class ExportView : UserControl
 
         switch (e.PropertyName)
         {
-            case nameof(ExportViewModel.SelectedPaths) when _viewModel.HasSelection:
+            case nameof(ExportViewModel.ShowSelectionCard) when _viewModel.ShowSelectionCard:
                 Dispatcher.UIThread.Post(() => SelectionCard.BringIntoView(), DispatcherPriority.Background);
                 break;
-            case nameof(ExportViewModel.HasSummary) when _viewModel.HasSummary:
-                Dispatcher.UIThread.Post(() => SummaryCard.BringIntoView(), DispatcherPriority.Background);
-                break;
-            case nameof(ExportViewModel.HasError) when _viewModel.HasError:
-                Dispatcher.UIThread.Post(() => ErrorCard.BringIntoView(), DispatcherPriority.Background);
+            case nameof(ExportViewModel.HasOutcome) when _viewModel.HasOutcome:
+                Dispatcher.UIThread.Post(() => OutcomeCard.BringIntoView(), DispatcherPriority.Background);
                 break;
         }
     }

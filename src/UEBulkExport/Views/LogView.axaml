@@ -14,16 +14,16 @@
       <TextBlock Classes="PageSubtitle" Text="{loc:Tr Log.Subtitle}" />
     </StackPanel>
 
-    <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="10" Margin="0,16,0,12">
-      <ComboBox Grid.Column="0" SelectedIndex="{Binding Filter}" MinWidth="220">
+    <WrapPanel Grid.Row="1" Margin="0,16,0,6">
+      <ComboBox SelectedIndex="{Binding Filter}" MinWidth="170" Margin="0,0,10,6">
         <ComboBoxItem Content="{loc:Tr Log.Filter.All}" />
         <ComboBoxItem Content="{loc:Tr Log.Filter.Warnings}" />
         <ComboBoxItem Content="{loc:Tr Log.Filter.Errors}" />
       </ComboBox>
-      <CheckBox Grid.Column="1" IsChecked="{Binding AutoScroll}" Content="{loc:Tr Log.AutoScroll}" />
-      <Button Grid.Column="3" Content="{loc:Tr Log.Copy}" Click="OnCopyAll" />
-      <Button Grid.Column="4" Content="{loc:Tr Log.Clear}" Command="{Binding ClearCommand}" />
-    </Grid>
+      <CheckBox IsChecked="{Binding AutoScroll}" Content="{loc:Tr Log.AutoScroll}" Margin="0,0,10,6" />
+      <Button Content="{loc:Tr Log.Copy}" Click="OnCopyAll" IsEnabled="{Binding !IsEmpty}" Margin="0,0,10,6" />
+      <Button Content="{loc:Tr Log.Clear}" Command="{Binding ClearCommand}" IsEnabled="{Binding HasEntries}" Margin="0,0,0,6" />
+    </WrapPanel>
 
     <TextBlock Grid.Row="2" Text="{Binding RetentionText}" Classes="Muted" TextWrapping="Wrap" Margin="0,0,0,8"
                IsVisible="{Binding RetentionText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -43,7 +43,7 @@
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
-        <TextBlock Text="{loc:Tr Log.Empty}" Classes="Muted" HorizontalAlignment="Center" VerticalAlignment="Center"
+        <TextBlock Text="{Binding EmptyMessage}" Classes="Muted" HorizontalAlignment="Center" VerticalAlignment="Center"
                    IsVisible="{Binding IsEmpty}" />
       </Grid>
     </Border>

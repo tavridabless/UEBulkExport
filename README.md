@@ -32,7 +32,7 @@
 
 ## UEBulkExport 3.0.0 in action
 
-**MP3 and OGG export.** On the Export page, select **Converted files**, open **Advanced options → Export options**, and choose **MP3** or **OGG** under **Audio format**. The app uses FFmpeg from PATH or the executable selected under **Helper tools**.
+**MP3 and OGG export.** On the Export page, select **Converted files** and choose **MP3** or **OGG** under **Audio format**, next to the mesh format. The app uses FFmpeg from PATH or the executable selected under **Helper tools**.
 
 ![The v3.0.0 Formats section with MP3 selected](docs/images/v3-audio-mp3.jpg)
 
@@ -88,9 +88,9 @@ The pages:
 - **Export** — point it at a game and the window reads it by itself: it finds the containers,
   reads the engine version from the game executable, reports encrypted containers (and asks for an
   AES key only then) and looks for a mappings file. You choose what you want to get and where to
-  save it. Filters, formats, worker threads, helper tools and the equivalent command line wait in
-  collapsed sections that show their state, such as *Recommended defaults*. The bar at the bottom
-  says whether the export is ready and, if not, why; **Dry run** previews the plan. Live progress
+  save it. Mesh and audio formats appear under **Converted files**. Filters, other formats, worker
+  threads, helper tools and the equivalent command line are under **Advanced options**.
+  The bottom bar shows readiness. **Check export plan** in Advanced options previews the job. Live progress
   includes throughput and ETA, followed by a result summary and shortcuts to the output, log and
   `errors.csv`. **Select failed files** lets you adjust the current settings and export those
   inputs again. Recent games are one click away.
@@ -109,8 +109,8 @@ The pages:
   Large folders use pages of 5000 rows with a total match count and Previous/Next navigation;
   checked files remain selected across pages and filters until the source changes.
   Select a folder row and press Enter or use **Open folder** in the details panel.
-  **Review export** transfers the selection and exclusions to the Export page so you can check
-  the mode, destination and dry run before starting. Quick export remains available.
+  **Go to Export** opens the Export page with the displayed scope. Check the mode and destination
+  there before starting.
 - **Log** — everything the exporter reports, filtered by level, with copy, clear and follow.
   The window retains the latest 20,000 entries, with a bounded pending queue; the export's file
   log is not truncated. Follow also scrolls to the latest records when opening the page or enabling it.
@@ -146,7 +146,7 @@ an interactive shell or return its exit code there.
 
 The Export page keeps the source, mode and destination together. Recipes have their own menu.
 Open **Advanced options** for formats, filters, helper paths and the equivalent command line.
-When whole-container IoStore conversion conflicts with a selection, **Use Exact copy** keeps
+When whole-container IoStore conversion conflicts with a selection, **Choose byte-for-byte copy** keeps
 the selection and changes the mode before export.
 
 In **Full** mode, **Asset sample** converts a small selection of textures, meshes, animations,
@@ -429,7 +429,7 @@ Start **UEBulkExport** from the Start menu and select the game directory (or its
 directory). The window reads it right away and shows what it found: the number of containers and
 entries, the engine version and whether anything is encrypted. Choose what you want to get and
 where to save it, then press **Start export**. The contents are listed on the Browser page, and
-**Dry run** checks the plan without writing files.
+**Check export plan** under Advanced options previews the job without exporting files.
 
 For an automated package extraction, run:
 
@@ -450,7 +450,7 @@ properties **unversioned**. Those modes need a mappings file; package extraction
 
 **[docs/mappings.md](docs/mappings.md) explains how to produce one**, which takes about two
 minutes with UE4SS. Pick the resulting `.usmap` in the **Mappings** field of the Export page (it
-appears when you choose **Converted files** or **Data for comparison**), pass it with `--usmap`, or drop it next to the game's containers, where it is found
+appears when you choose **Converted files** or **Asset properties (.json)**), pass it with `--usmap`, or drop it next to the game's containers, where it is found
 automatically.
 
 Run `--mode full` for converted files or `--mode json` for property dumps.
@@ -549,8 +549,8 @@ the right to use.
 |---|---|---|---|
 | `legacy` *(default)* | Game packages | not needed | Extracts cooked `.uasset`/`.umap` with payloads; converts IoStore to legacy cooked layout using retoc |
 | `full` | Converted files | required | Parses every package and converts it to usable formats |
-| `json` | Data for comparison | required | Property dumps only — fast, small, great for diffing two builds |
-| `raw` | Exact copy | not needed | Byte-exact dump of every container entry |
+| `json` | Asset properties (.json) | required | Property dumps only — fast, small, great for diffing two builds |
+| `raw` | Byte-for-byte copy | not needed | Byte-exact dump of every container entry |
 | `list` | Browser page | not needed | Prints the container's contents and exits |
 
 > **Editor limitation:** `legacy` converts the *package layout*, not cooked assets back to their
@@ -575,7 +575,7 @@ asset editors and many classes remain unsupported; this does not make the packag
 **Newer engine versions.** retoc 0.1.5 accepts explicit Unreal Engine versions through UE5.7.
 For UE5.8 and later, UEBulkExport lets retoc infer the version from the containers. This worked on
 the tested UE5.8 fixture. Compatibility depends on the container. If conversion fails, use
-**Exact copy** (`raw`), **Converted files** (`full`), or a compatible retoc build via
+**Byte-for-byte copy** (`raw`), **Converted files** (`full`), or a compatible retoc build via
 **Helper tools** (`--retoc`).
 
 ---

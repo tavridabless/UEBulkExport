@@ -113,10 +113,13 @@ public sealed partial class CompareViewModel : ObservableObject, IDisposable
     public bool HasError => Error.Length > 0;
     public bool HasRows => Rows.Count > 0;
     public bool ShowEmptyResults => HasResult && !HasRows;
+    public string EmptyResultsText => L[_allRows.Length == 0 ? "Compare.NoDifferences" : "Compare.Empty"];
     public bool ShowExportLimit => _result is { CanExportAfter: false, Added: > 0 } or
         { CanExportAfter: false, Changed: > 0 };
     public bool CanReview => CanEdit && _exportAvailable() && _result is { CanExportAfter: true } &&
         GroupsToUse().Any(row => row.Group.AfterPaths.Count > 0);
+    public bool ShowNoExportableSelection => HasChecked && _result is { CanExportAfter: true } &&
+        !_selected.Values.Any(row => row.Group.AfterPaths.Count > 0);
     public bool CanSaveManifest => CanEdit && _allRows.Length > 0;
     public bool HasChecked => _selected.Count > 0;
     public bool CanChangeHash => CanEdit && PendingManifest is null;
@@ -126,6 +129,7 @@ public sealed partial class CompareViewModel : ObservableObject, IDisposable
     public string Summary { get; private set; } = "";
     public string CheckSummary => L.Format("Compare.Selection.Count", _selected.Count, _selected.Count - _visibleSelected);
     public string ReviewLabel => L[HasChecked ? "Compare.ExportSelection" : "Compare.ExportAll"];
+    public string ReviewContext => L[HasChecked ? "Compare.ExportContext" : "Compare.ExportContext.All"];
     public string RunLabel => L[HasPendingManifest ? "Compare.Manifest.Verify" : "Compare.Run"];
 
     public string StatusText => IsBusy ? L[IsSavingManifest ? "Compare.Manifest.Saving" :
@@ -351,11 +355,14 @@ public sealed partial class CompareViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasChecked));
         OnPropertyChanged(nameof(CheckSummary));
         OnPropertyChanged(nameof(ReviewLabel));
+        OnPropertyChanged(nameof(ReviewContext));
         RefreshExportAvailability();
     }
 
     internal void RefreshExportAvailability()
     {
+        OnPropertyChanged(nameof(CanReview));
+        OnPropertyChanged(nameof(ShowNoExportableSelection));
         ReviewCommand.NotifyCanExecuteChanged();
     }
 
@@ -456,6 +463,7 @@ public sealed partial class CompareViewModel : ObservableObject, IDisposable
         Rows = rows;
         OnPropertyChanged(nameof(HasRows));
         OnPropertyChanged(nameof(ShowEmptyResults));
+        OnPropertyChanged(nameof(EmptyResultsText));
         OnPropertyChanged(nameof(CheckSummary));
     }
 

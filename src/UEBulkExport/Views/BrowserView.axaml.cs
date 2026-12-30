@@ -8,11 +8,13 @@ using UEBulkExport.Gui.ViewModels;
 
 namespace UEBulkExport.Gui.Views;
 
+internal enum BrowserDetailsLayout { Hidden, Sidebar, Below }
+
 public sealed partial class BrowserView : UserControl
 {
     private BrowserViewModel? _boundModel;
     private bool _isAttached;
-    private bool? _showingDetails;
+    private BrowserDetailsLayout? _detailsLayout;
 
     public BrowserView()
     {
@@ -23,7 +25,9 @@ public sealed partial class BrowserView : UserControl
         DetachedFromVisualTree += OnDetached;
     }
 
-    internal static bool ShouldShowDetails(double width, bool hasDetail) => width >= 900 || hasDetail;
+    internal static BrowserDetailsLayout GetDetailsLayout(double width, bool hasDetail) =>
+        width >= 900 ? BrowserDetailsLayout.Sidebar
+        : hasDetail ? BrowserDetailsLayout.Below : BrowserDetailsLayout.Hidden;
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
@@ -62,14 +66,32 @@ public sealed partial class BrowserView : UserControl
 
     private void UpdateDetailsLayout()
     {
-        var show = ShouldShowDetails(Bounds.Width, DataContext is BrowserViewModel { HasDetail: true });
-        if (_showingDetails == show) return;
-        _showingDetails = show;
-        // At the main window's minimum size, give filenames the empty details card's 200px.
-        // Focusing an entry restores its complete name/path/details; wide windows keep the hint.
-        DetailsCard.IsVisible = show;
-        BrowserPanes.ColumnDefinitions[3].Width = new GridLength(show ? 10 : 0);
-        BrowserPanes.ColumnDefinitions[4].Width = new GridLength(show ? 190 : 0);
+        var inlineActions = Bounds.Width >= 700;
+        Grid.SetColumn(BrowserActions, inlineActions ? 1 : 0);
+        Grid.SetRow(BrowserActions, inlineActions ? 0 : 1);
+        BrowserActions.Margin = inlineActions ? default : new Thickness(0, 6, 0, 0);
+
+        var layout = GetDetailsLayout(Bounds.Width, DataContext is BrowserViewModel { HasDetail: true });
+        if (_detailsLayout == layout) return;
+        _detailsLayout = layout;
+
+        var below = layout == BrowserDetailsLayout.Below;
+        var sidebar = layout == BrowserDetailsLayout.Sidebar;
+        BrowserPanes.ColumnDefinitions[3].Width = new GridLength(sidebar ? 10 : 0);
+        BrowserPanes.ColumnDefinitions[4].Width = new GridLength(sidebar ? 190 : 0);
+        Grid.SetRow(DetailsCard, below ? 1 : 0);
+        Grid.SetColumn(DetailsCard, below ? 0 : 4);
+        Grid.SetColumnSpan(DetailsCard, below ? 5 : 1);
+        DetailsCard.MaxHeight = below ? 112 : double.PositiveInfinity;
+        DetailsCard.Margin = below ? new Thickness(0, 10, 0, 0) : default;
+        DetailsCard.Padding = below ? new Thickness(14, 10) : new Thickness(18, 16);
+        DetailsCard.Classes.Set("CompactDetails", below);
+        DetailsFields.ColumnDefinitions[1].Width = below ? new GridLength(2, GridUnitType.Star) : new GridLength(0);
+        DetailsFields.ColumnSpacing = below ? 16 : 0;
+        DetailsFields.RowSpacing = below ? 0 : 4;
+        Grid.SetColumn(DetailsPaths, below ? 1 : 0);
+        Grid.SetRow(DetailsPaths, below ? 0 : 1);
+        DetailsCard.IsVisible = layout != BrowserDetailsLayout.Hidden;
     }
 
     private void OnRowDoubleTapped(object? sender, TappedEventArgs e)
@@ -85,9 +107,19 @@ public sealed partial class BrowserView : UserControl
 
     private void OnRowKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter && DataContext is BrowserViewModel { FocusedRow: { IsFolder: true } row } vm)
+        if (e.KeyModifiers != KeyModifiers.None || DataContext is not BrowserViewModel vm ||
+            e.Source is not Visual source || source.FindAncestorOfType<CheckBox>(includeSelf: true) is not null)
+            return;
+
+        var row = source.FindAncestorOfType<ListBoxItem>(includeSelf: true)?.DataContext as BrowserRow ?? vm.FocusedRow;
+        if (e.Key == Key.Enter && row is { IsFolder: true })
         {
             vm.OpenRowCommand.Execute(row);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Space && row is not null)
+        {
+            row.IsChecked = !row.IsChecked;
             e.Handled = true;
         }
     }

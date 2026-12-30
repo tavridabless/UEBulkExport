@@ -31,7 +31,7 @@
           <TextBlock Classes="CardTitle" Text="{loc:Tr About.BuiltOn}" />
           <TextBlock Text="{loc:Tr About.BuiltOn.Text}" TextWrapping="Wrap" Classes="Muted" LineHeight="20" />
           <TextBlock Text="{loc:Tr About.NotUncooker}" TextWrapping="Wrap" LineHeight="20" Margin="0,8,0,0"
-                     Foreground="{DynamicResource Brush.Warning}" />
+                     Foreground="{DynamicResource Brush.WarningText}" />
         </StackPanel>
       </Border>
 
@@ -49,6 +49,7 @@
             <Button Classes="Link" Content="{loc:Tr About.Link.Project}" Command="{Binding OpenProjectCommand}" />
             <Button Classes="Link" Content="{loc:Tr About.Link.Mappings}" Command="{Binding OpenMappingsCommand}" />
             <Button Classes="Link" Content="{loc:Tr About.Link.Issues}" Command="{Binding OpenIssuesCommand}" />
+            <Button Classes="Link" Content="{loc:Tr About.Link.Discussions}" Command="{Binding OpenDiscussionsCommand}" />
             <Button Classes="Link" Content="{loc:Tr About.Link.Security}" Command="{Binding OpenSecurityCommand}" />
             <Button Classes="Link" Content="{loc:Tr About.Link.Cue4Parse}" Command="{Binding OpenCue4ParseCommand}" />
             <Button Classes="Link" Content="{loc:Tr About.Link.Retoc}" Command="{Binding OpenRetocCommand}" />

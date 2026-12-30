@@ -24,6 +24,7 @@ public sealed partial class AboutViewModel : ObservableObject
     [RelayCommand] private void OpenMappings() =>
         ShellHelper.OpenUrl(Loc.Instance.Language == "ru" ? MappingsUrlRu : MappingsUrl);
     [RelayCommand] private void OpenIssues() => ShellHelper.OpenUrl(IssuesUrl);
+    [RelayCommand] private void OpenDiscussions() => ShellHelper.OpenUrl(DiscussionsUrl);
     [RelayCommand] private void OpenSecurity() => ShellHelper.OpenUrl(SecurityUrl);
     [RelayCommand] private void OpenCue4Parse() => ShellHelper.OpenUrl(Cue4ParseUrl);
     [RelayCommand] private void OpenRetoc() => ShellHelper.OpenUrl(RetocUrl);

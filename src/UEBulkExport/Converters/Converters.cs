@@ -50,7 +50,7 @@ public sealed class LogLevelBrushConverter : IValueConverter
     {
         var key = value switch
         {
-            LogLevel.Warn => "Brush.Warning",
+            LogLevel.Warn => "Brush.WarningText",
             LogLevel.Error or LogLevel.Problem => "Brush.Error",
             LogLevel.Info => "Brush.Text",
             _ => "Brush.TextMuted"
