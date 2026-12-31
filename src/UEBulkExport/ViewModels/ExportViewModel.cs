@@ -378,7 +378,7 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
         _autoScan = autoScan;
         _persistPreferences = persistPreferences;
         _trackPerformance = trackPerformance;
-        ActiveGame = new ActiveGameContext(ToOptions);
+        ActiveGame = new ActiveGameContext(ReadActiveSource);
 
         _selectedGame = Games.FirstOrDefault(g => g.Value == EGame.GAME_UE5_3) ?? Games[0];
         _selectedMode = Modes[0];
@@ -716,6 +716,13 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
         _settingGame = true;
         try { SelectedGame = game; }
         finally { _settingGame = false; }
+    }
+
+    private Options ReadActiveSource()
+    {
+        var source = ToOptions();
+        if (ActiveGame.Index is not null) source.UsmapPath ??= _autoMappings;
+        return source;
     }
 
     private void OnActiveGameChanged()

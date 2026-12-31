@@ -36,6 +36,7 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
     private bool _sourceProfileSet;
     private WorkflowStep _errorStep;
     private readonly ActiveGameContext? _activeGame;
+    private long _sourceGeneration = -1;
     private bool _applyingSource;
     private string? _oodlePath;
     private string? _zlibPath;
@@ -137,6 +138,12 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
     {
         if (CanEdit && !_sourceProfileSet && _activeGame is { } context)
         {
+            if (_sourceGeneration != context.Generation)
+            {
+                _sourceGeneration = context.Generation;
+                if (HasReport) ClearReport();
+            }
+
             if (context.Index is not null) ApplySource(context.ReadSource(), "");
             else if (!string.Equals(PaksPath, context.SourcePath, StringComparison.Ordinal)) ApplySource(null, "");
         }

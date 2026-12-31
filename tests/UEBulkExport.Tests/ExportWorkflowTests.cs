@@ -313,6 +313,34 @@ public sealed class ExportWorkflowTests
     }
 
     [Fact]
+    public async Task Blueprint_inherits_mappings_resolved_in_the_export_output_directory()
+    {
+        using var fixture = new Fixture();
+        using var source = new TempDir();
+        using var output = new TempDir();
+        source.File("fixture.pak");
+        var discoveredMapping = output.File("auto.usmap");
+        var anotherSource = source.Dir("second");
+        File.WriteAllBytes(Path.Combine(anotherSource, "fixture.pak"), []);
+        using var export = fixture.Create();
+        using var blueprint = new BlueprintViewModel(export);
+        export.PaksPath = source.Path;
+        export.OutputPath = output.Path;
+
+        var scan = export.AutoScanAsync();
+        await fixture.Backend.ScanStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        fixture.Backend.CompleteScan(source.Path, new SyntheticGameFile("Game/BP_Test.uasset"));
+        await scan;
+
+        Assert.Equal(discoveredMapping, blueprint.UsmapPath);
+        Assert.Empty(export.UsmapPath);
+
+        export.PaksPath = anotherSource;
+        blueprint.UseExportSource();
+        Assert.Empty(blueprint.UsmapPath);
+    }
+
+    [Fact]
     public async Task Browser_handoff_rejects_an_index_from_an_older_source_profile()
     {
         using var fixture = new Fixture();
