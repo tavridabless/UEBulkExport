@@ -6,6 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-31
+
+### Added
+
+- Share the scanned game source between Export, Browser and Blueprints. Keep an explicitly selected
+  Blueprint source and discard results from superseded scans.
+- Store AES keys for recent profiles in Windows Credential Manager or Linux Secret Service and
+  migrate existing profiles. Keep mapping paths in the settings.
+- Inspect local tool and codec paths, available versions and status in Settings or with the CLI
+  `tools` command.
+
+### Changed
+
+- Guide Export, Blueprints and Migrate to UE through three steps with validation beside the affected
+  input and results near the run controls.
+- Use common source, mappings, tool, cancellation and per-file diagnostics across the desktop and
+  CLI. Preserve the `errors.csv` format and keep completed files when an export is cancelled.
+
 ## [3.0.0] - 2026-11-29
 
 ### Added
@@ -349,7 +367,7 @@ First release.
 - A UE4SS mod under `tools/` that dumps a `.usmap` on a timer, for keyboards without a numeric
   keypad.
 
-[Unreleased]: https://github.com/tavridabless/UEBulkExport/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/tavridabless/UEBulkExport/compare/v3.1.0...HEAD
 [1.0.0]: https://github.com/tavridabless/UEBulkExport/releases/tag/v1.0.0
 [1.1.0]: https://github.com/tavridabless/UEBulkExport/compare/v1.0.0...v1.1.0
 [1.2.0]: https://github.com/tavridabless/UEBulkExport/compare/v1.1.0...v1.2.0
@@ -357,3 +375,4 @@ First release.
 [2.1.0]: https://github.com/tavridabless/UEBulkExport/compare/v2.0.0...v2.1.0
 [2.2.0]: https://github.com/tavridabless/UEBulkExport/compare/v2.1.0...v2.2.0
 [3.0.0]: https://github.com/tavridabless/UEBulkExport/compare/v2.2.0...v3.0.0
+[3.1.0]: https://github.com/tavridabless/UEBulkExport/compare/v3.0.0...v3.1.0

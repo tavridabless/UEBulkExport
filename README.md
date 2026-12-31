@@ -30,6 +30,12 @@
   <img src="docs/images/readme-hero.webp" alt="UEBulkExport turns Unreal containers into an organised asset tree" width="980">
 </p>
 
+## What is new in UEBulkExport 3.1
+
+UEBulkExport 3.1 shares the active game source across Export, Browser and Blueprints, stores recent AES keys in the operating system vault, and adds local tool checks, three-step workflows and common diagnostics.
+
+[Changelog](CHANGELOG.md)
+
 ## UEBulkExport 3.0.0 in action
 
 **MP3 and OGG export.** On the Export page, select **Converted files** and choose **MP3** or **OGG** under **Audio format**, next to the mesh format. The app uses FFmpeg from PATH or the executable selected under **Helper tools**.
@@ -90,7 +96,7 @@ The pages:
   AES key only then) and looks for a mappings file. You choose what you want to get and where to
   save it. Mesh and audio formats appear under **Converted files**. Filters, other formats, worker
   threads, helper tools and the equivalent command line are under **Advanced options**.
-  The bottom bar shows readiness. **Check export plan** in Advanced options previews the job. Live progress
+  The bottom bar shows readiness. **Check export plan** beside the start button previews the job. Live progress
   includes throughput and ETA, followed by a result summary and shortcuts to the output, log and
   `errors.csv`. **Select failed files** lets you adjust the current settings and export those
   inputs again. Recent games are one click away.
@@ -119,15 +125,26 @@ The pages:
   worker threads, system notifications, default helper binary paths, reset.
 - **About** — version, dependencies, licence, documentation and project links.
 
-The **Command line** section of the Export page shows the equivalent command for the current
-configuration. Copy it when you want to repeat the same job in a script with `UEBulkExport.Cli.exe`.
+The **Command line** section of the Export page shows the current export options for
+`UEBulkExport.Cli.exe`. The copied command omits saved and typed AES keys. Supply any required
+keys separately with `--aes`.
+
+Use **Settings → Advanced → Check tools** to see resolved paths, file versions when available,
+and which tools need attention. From a terminal, run `UEBulkExport.Cli tools` or `UEBulkExport.Cli tools --help`.
+The check reads local files without starting tools or downloading components.
 
 Dropping a game folder or a `.utoc`/`.pak` file onto the window fills in the source; dropping a
 `.uproject` opens **Migrate to UE** with it as the target project. A fresh install starts in the
 language chosen in the installer (English otherwise) with the light theme; both are changed on
 the Settings page and remembered. Settings are stored per user in
-`%LOCALAPPDATA%\UEBulkExport\settings.json`; nothing leaves the machine. Should the window fail
-to start, the exception is written to `%LOCALAPPDATA%\UEBulkExport\crash.log`.
+`%LOCALAPPDATA%\UEBulkExport\settings.json`. Should the window fail to start, the exception is
+written to `%LOCALAPPDATA%\UEBulkExport\crash.log`.
+
+Recent game profiles keep the path to the selected mappings file. Their AES keys are stored in
+Windows Credential Manager, or in Secret Service on Linux builds with `secret-tool` installed.
+On startup, UEBulkExport migrates keys from older settings. If the vault is unavailable, the
+original file is kept so migration can be retried. Selecting a recent game restores its saved
+keys and mappings path. Newly typed keys remain usable in the current export if they cannot be saved.
 
 On Windows, the application posts a system notification when an export, dry run or migration
 finishes, fails, is cancelled, or pauses for a decision. Clicking it restores UEBulkExport and
@@ -429,7 +446,7 @@ Start **UEBulkExport** from the Start menu and select the game directory (or its
 directory). The window reads it right away and shows what it found: the number of containers and
 entries, the engine version and whether anything is encrypted. Choose what you want to get and
 where to save it, then press **Start export**. The contents are listed on the Browser page, and
-**Check export plan** under Advanced options previews the job without exporting files.
+**Check export plan** beside the start button previews the job without exporting files.
 
 For an automated package extraction, run:
 
