@@ -31,6 +31,13 @@ errors.csv
 *.user
 *.suo
 
+# Local agent instructions and notes
+/AGENTS.md
+/AGENTS.override.md
+/.agents/
+/.notes/
+/.codex/
+
 # OS
 Thumbs.db
 .DS_Store
