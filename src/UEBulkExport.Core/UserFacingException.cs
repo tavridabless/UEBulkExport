@@ -8,4 +8,13 @@ public sealed class UserFacingException(string headline, string? hint = null) : 
 {
     public string Headline { get; } = headline;
     public string? Hint { get; } = hint;
+    public DiagnosticCategory Category { get; private set; }
+
+    public UserFacingException(DiagnosticCategory category, string headline, string? hint = null)
+        : this(headline, hint) => Category = category;
+
+    internal void ClassifyIfUnspecified(DiagnosticCategory category)
+    {
+        if (Category == DiagnosticCategory.General) Category = category;
+    }
 }

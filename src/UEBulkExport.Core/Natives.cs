@@ -41,13 +41,22 @@ public static class Natives
     {
         var searchDirs = CandidateDirectories(options).ToList();
 
-        SetUpZlib(options.ZlibPath, searchDirs);
-        SetUpOodle(options.OodlePath, searchDirs);
-
-        if (options.Mode == ExportMode.Full)
+        try
         {
-            SetUpDetex(searchDirs);
-            SetUpCUE4ParseNatives(searchDirs, options);
+            SetUpZlib(options.ZlibPath, searchDirs);
+            SetUpOodle(options.OodlePath, searchDirs);
+
+            if (options.Mode == ExportMode.Full)
+            {
+                SetUpDetex(searchDirs);
+                SetUpCUE4ParseNatives(searchDirs, options);
+            }
+        }
+        catch (Exception error) when (error is DllNotFoundException or BadImageFormatException or
+                                      EntryPointNotFoundException or PlatformNotSupportedException)
+        {
+            throw new UserFacingException(DiagnosticCategory.Tool,
+                "A native decoder could not be loaded. Check its platform and architecture.", error.Message);
         }
     }
 
@@ -83,7 +92,7 @@ public static class Natives
 
     private static void SetUpZlib(string? explicitPath, List<string> searchDirs)
     {
-        var path = Resolve(explicitPath, [ZlibHelper.DllName], searchDirs);
+        var path = FindZlib(explicitPath, searchDirs);
 
         if (path is null)
         {
@@ -92,7 +101,7 @@ public static class Natives
 
             if (!ZlibHelper.DownloadDll(path, ZlibHelper.DOWNLOAD_URL))
             {
-                Log.Warn("could not obtain zlib-ng; zlib-compressed chunks will fail to read");
+                Log.Warn("could not obtain zlib-ng; zlib-compressed chunks will fail to read", DiagnosticCategory.Tool);
                 return;
             }
         }
@@ -103,7 +112,7 @@ public static class Natives
 
     private static void SetUpOodle(string? explicitPath, List<string> searchDirs)
     {
-        var path = Resolve(explicitPath, OodleNames, searchDirs);
+        var path = FindOodle(explicitPath, searchDirs);
 
         if (path is null)
         {
@@ -112,7 +121,7 @@ public static class Natives
 
             if (path is null)
             {
-                Log.Warn("could not obtain Oodle; Oodle-compressed chunks will fail to read.");
+                Log.Warn("could not obtain Oodle; Oodle-compressed chunks will fail to read.", DiagnosticCategory.Tool);
                 Log.Warn($"Point --oodle at an existing {OodleHelper.OODLE_NAME_CURRENT} or {OodleHelper.OODLE_NAME_OLD}.");
                 return;
             }
@@ -142,7 +151,7 @@ public static class Natives
         }
         catch (Exception e)
         {
-            Log.Warn($"Oodle fallback download failed: {e.Message}");
+            Log.Warn($"Oodle fallback download failed: {e.Message}", DiagnosticCategory.Tool);
             return null;
         }
     }
@@ -155,7 +164,7 @@ public static class Natives
     /// </summary>
     private static void SetUpDetex(List<string> searchDirs)
     {
-        var path = Resolve(null, [DetexHelper.DLL_NAME], searchDirs);
+        var path = FindDetex(searchDirs);
 
         if (path is not null)
         {
@@ -173,7 +182,7 @@ public static class Natives
         }
         else
         {
-            Log.Warn("could not obtain Detex; a few block-compressed textures will fail to decode");
+            Log.Warn("could not obtain Detex; a few block-compressed textures will fail to decode", DiagnosticCategory.Tool);
         }
     }
 
@@ -186,14 +195,14 @@ public static class Natives
     /// </summary>
     private static void SetUpCUE4ParseNatives(List<string> searchDirs, Options options)
     {
-        _nativesPath = Resolve(null, [NativesLibrary + ".dll", "lib" + NativesLibrary + ".so"], searchDirs);
+        _nativesPath = FindConversionHelper(searchDirs);
 
         if (_nativesPath is null && !options.DryRun && options.Mode is ExportMode.Full)
             _nativesPath = TryDownloadNatives();
 
         if (_nativesPath is null)
         {
-            Log.Warn($"{NativesLibrary} not found; animations will fail to convert.");
+            Log.Warn($"{NativesLibrary} not found; animations will fail to convert.", DiagnosticCategory.Tool);
             Log.Warn("Everything else still works. See the README for how to supply it.");
             return;
         }
@@ -226,7 +235,7 @@ public static class Natives
         }
         catch (Exception e)
         {
-            Log.Warn($"could not download {NativesLibrary}: {e.Message}");
+            Log.Warn($"could not download {NativesLibrary}: {e.Message}", DiagnosticCategory.Tool);
             return null;
         }
     }
@@ -281,12 +290,24 @@ public static class Natives
         }
     }
 
-    private static string? Resolve(string? explicitPath, IEnumerable<string> names, List<string> searchDirs)
+    internal static string? FindZlib(string? path, IEnumerable<string> directories) =>
+        Resolve(path, [ZlibHelper.DllName], directories);
+
+    internal static string? FindOodle(string? path, IEnumerable<string> directories) =>
+        Resolve(path, OodleNames, directories);
+
+    internal static string? FindDetex(IEnumerable<string> directories) =>
+        Resolve(null, [DetexHelper.DLL_NAME], directories);
+
+    internal static string? FindConversionHelper(IEnumerable<string> directories) =>
+        Resolve(null, [NativesLibrary + ".dll", "lib" + NativesLibrary + ".so"], directories);
+
+    private static string? Resolve(string? explicitPath, IEnumerable<string> names, IEnumerable<string> searchDirs)
     {
         if (!string.IsNullOrEmpty(explicitPath))
         {
             if (File.Exists(explicitPath)) return explicitPath;
-            throw new UserFacingException($"Native library not found: {explicitPath}");
+            throw new UserFacingException(DiagnosticCategory.Tool, $"Native library not found: {explicitPath}");
         }
 
         return (from dir in searchDirs

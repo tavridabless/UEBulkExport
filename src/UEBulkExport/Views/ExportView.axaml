@@ -5,6 +5,7 @@
              xmlns:svc="using:UEBulkExport.Gui.Services"
              xmlns:views="using:UEBulkExport.Gui.Views"
              x:Class="UEBulkExport.Gui.Views.ExportView"
+             x:CompileBindings="True"
              x:DataType="vm:ExportViewModel">
 
   <!--
@@ -57,28 +58,11 @@
         </ItemsControl>
         </Expander>
 
-        <Border x:Name="SelectionCard" Classes="Card" IsVisible="{Binding ShowSelectionCard}" IsEnabled="{Binding !IsRunning}"
-                Padding="20,14" BorderBrush="{DynamicResource Brush.Accent}">
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-            <StackPanel Grid.Column="0">
-              <TextBlock Classes="CardTitle" Text="{loc:Tr Export.Selection.Title}" FontSize="14" />
-              <TextBlock Classes="Hint" Text="{Binding SelectionContext}" TextWrapping="Wrap"
-                         IsVisible="{Binding SelectionContext, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-              <TextBlock Classes="Hint" Text="{Binding SelectionText}" TextWrapping="Wrap" />
-              <TextBlock Classes="Hint" Text="{Binding SelectionFilters}" TextWrapping="Wrap"
-                         IsVisible="{Binding HasSelectionFilters}" />
-              <Button Classes="Link" Content="{loc:Tr Export.Selection.BackToBrowser}" Command="{Binding OpenBrowserCommand}"
-                      IsVisible="{Binding HasStaleBrowserSelection}" />
-            </StackPanel>
-            <Button Grid.Column="1" Content="{loc:Tr Export.Selection.Clear}" Command="{Binding ClearSelectionCommand}" VerticalAlignment="Center" />
-          </Grid>
-        </Border>
-
         <!-- Source -->
         <Border Classes="Card" IsEnabled="{Binding !IsRunning}">
           <StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,10">
-              <TextBlock Classes="CardTitle" Text="{loc:Tr Export.Source.Title}" />
+              <TextBlock Classes="CardTitle" Text="{loc:Tr Export.Step.Source}" />
               <Border Classes="Help" ToolTip.Tip="{loc:Tr Export.Source.Help}"><TextBlock /></Border>
             </StackPanel>
             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
@@ -86,10 +70,15 @@
                        AutomationProperties.Name="{loc:Tr Export.Source.Title}"
                        AutomationProperties.HelpText="{loc:Tr Export.Source.Help}"
                        Watermark="{loc:Tr Export.Paks.Placeholder}" />
-              <Button Grid.Column="1" Classes.Primary="{Binding !HasSource}"
-                      Content="{loc:Tr Export.Source.Folder}" Command="{Binding BrowsePaksFolderCommand}" />
+              <Button Grid.Column="1" Content="{loc:Tr Export.Source.Folder}" Command="{Binding BrowsePaksFolderCommand}" />
               <Button Grid.Column="2" Content="{loc:Tr Export.Source.File}" Command="{Binding BrowsePaksFileCommand}" />
             </Grid>
+
+            <TextBlock Classes="Error" Text="{Binding SourceStepError}" TextWrapping="Wrap"
+                       IsVisible="{Binding SourceStepError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+            <TextBlock x:Name="SourceFailureLabel" Classes="Error" Text="{Binding SourceFailureText}" TextWrapping="Wrap"
+                       IsVisible="{Binding SourceFailureText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 
             <!-- What the program found -->
             <StackPanel Spacing="6" Margin="2,12,0,0" IsVisible="{Binding HasSource}">
@@ -100,9 +89,9 @@
                   <Ellipse Classes="Dot" IsVisible="{Binding ScanIsNormal}" />
                 </Panel>
                 <Panel Grid.Column="1">
-                  <TextBlock Classes="Status Error" Text="{Binding ScanText}" IsVisible="{Binding ScanIsProblem}" />
-                  <TextBlock Classes="Status Warning" Text="{Binding ScanText}" IsVisible="{Binding ScanIsWarning}" />
-                  <TextBlock Classes="Status" Text="{Binding ScanText}" IsVisible="{Binding ScanIsNormal}" />
+                  <TextBlock Classes="Status Error" Text="{Binding SourceScanText}" TextWrapping="Wrap" IsVisible="{Binding ScanIsProblem}" />
+                  <TextBlock Classes="Status Warning" Text="{Binding SourceScanText}" TextWrapping="Wrap" IsVisible="{Binding ScanIsWarning}" />
+                  <TextBlock Classes="Status" Text="{Binding SourceScanText}" TextWrapping="Wrap" IsVisible="{Binding ScanIsNormal}" />
                 </Panel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
                   <Button Classes="Link" Content="{loc:Tr Export.Aes.Add}" Command="{Binding AddAesKeyCommand}"
@@ -145,7 +134,7 @@
                 <Border Classes="Help" ToolTip.Tip="{loc:Tr Export.Aes.Help}" Margin="0,5,0,0"><TextBlock /></Border>
               </StackPanel>
               <TextBlock Classes="Warning" Text="{Binding AesPrompt}" IsVisible="{Binding HasAesPrompt}" Margin="0,0,0,6" />
-              <TextBox x:Name="AesBox" Classes="Mono" Text="{Binding AesText}" AcceptsReturn="True" MinHeight="64" MaxHeight="120"
+              <TextBox x:Name="AesBox" Classes="Mono" Text="{Binding AesText}" PasswordChar="●" AcceptsReturn="True" MinHeight="64" MaxHeight="120"
                        AutomationProperties.Name="{loc:Tr Export.Aes.Label}"
                        AutomationProperties.HelpText="{loc:Tr Export.Aes.Help}"
                        Watermark="0x0123456789ABCDEF…" TextWrapping="NoWrap" />
@@ -156,9 +145,9 @@
         <!-- Result -->
         <Border Classes="Card" IsEnabled="{Binding !IsRunning}">
           <StackPanel>
-            <TextBlock Classes="CardTitle" Text="{loc:Tr Export.Mode.Title}" Margin="0,0,0,12" />
+            <TextBlock Classes="CardTitle" Text="{loc:Tr Export.Step.Result}" Margin="0,0,0,12" />
             <Grid ColumnDefinitions="250,*" ColumnSpacing="14">
-              <ComboBox ItemsSource="{Binding Modes}" SelectedItem="{Binding SelectedMode}"
+              <ComboBox x:Name="ExportModeBox" ItemsSource="{Binding Modes}" SelectedItem="{Binding SelectedMode}"
                         AutomationProperties.AutomationId="ExportMode" AutomationProperties.Name="{loc:Tr Export.Mode.Title}">
                 <ComboBox.ItemTemplate>
                   <DataTemplate x:DataType="vm:ModeOption">
@@ -187,8 +176,14 @@
                          IsVisible="{Binding AudioFormatNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             </StackPanel>
 
+            <TextBlock Classes="Error" Text="{Binding ResultStepError}" TextWrapping="Wrap"
+                       IsVisible="{Binding ResultStepError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+            <TextBlock x:Name="ReviewFailureLabel" Classes="Error" Text="{Binding ReviewFailureText}" TextWrapping="Wrap"
+                       IsVisible="{Binding ReviewFailureText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
             <!-- Mappings: only for results that read properties -->
-            <Expander x:Name="MappingsSection" IsVisible="{Binding NeedsMappings}" Header="{loc:Tr Export.Usmap.Label}" Margin="0,10,0,0"
+            <Expander x:Name="MappingsSection" IsVisible="{Binding ShowMappings}" Header="{loc:Tr Export.Usmap.Label}" Margin="0,10,0,0"
                       ToolTip.Tip="{loc:Tr Export.Usmap.Help}">
               <StackPanel Spacing="5">
               <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
@@ -196,38 +191,38 @@
                          AutomationProperties.Name="{loc:Tr Export.Usmap.Label}" />
                 <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseUsmapCommand}" />
               </Grid>
-              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14" Margin="2,8,0,0">
-                <TextBlock Grid.Column="0" Classes="Status Warning" Text="{Binding MappingsText}" IsVisible="{Binding MappingsIsWarning}" />
-                <TextBlock Grid.Column="0" Classes="Hint" Margin="0" Text="{Binding MappingsText}" IsVisible="{Binding MappingsIsNormal}" />
-                <Button Grid.Column="1" Classes="Link" Content="{loc:Tr Export.Usmap.Guide}" Command="{Binding OpenMappingsGuideCommand}"
-                        VerticalAlignment="Center" />
-              </Grid>
               </StackPanel>
             </Expander>
-          </StackPanel>
-        </Border>
-
-        <!-- Destination -->
-        <Border Classes="Card" IsEnabled="{Binding !IsRunning}">
-          <StackPanel>
-            <TextBlock Classes="CardTitle" Text="{loc:Tr Export.Out.Title}" Margin="0,0,0,10" />
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-              <TextBox x:Name="OutputPathBox" Grid.Column="0" AutomationProperties.AutomationId="OutputPath" Text="{Binding OutputPath}"
-                       AutomationProperties.Name="{loc:Tr Export.Out.Title}"
-                       Watermark="{loc:Tr Export.Out.Placeholder}" />
-              <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFolder}" Command="{Binding BrowseOutputCommand}" />
+            <Grid IsVisible="{Binding ShowMappings}" ColumnDefinitions="*,Auto" ColumnSpacing="14" Margin="2,8,0,0">
+              <TextBlock Grid.Column="0" Classes="Status Error" Text="{Binding MappingsText}" TextWrapping="Wrap" IsVisible="{Binding MappingsPathInvalid}" />
+              <TextBlock Grid.Column="0" Classes="Status Warning" Text="{Binding MappingsText}" TextWrapping="Wrap" IsVisible="{Binding MappingsIsWarning}" />
+              <TextBlock Grid.Column="0" Classes="Hint" Margin="0" Text="{Binding MappingsText}" TextWrapping="Wrap" IsVisible="{Binding MappingsIsNormal}" />
+              <Button Grid.Column="1" Classes="Link" Content="{loc:Tr Export.Usmap.Guide}" Command="{Binding OpenMappingsGuideCommand}"
+                      VerticalAlignment="Center" />
             </Grid>
-            <TextBlock Classes="Hint" Text="{loc:Tr Export.Out.Hint}" IsVisible="{Binding !Overwrite}" />
-            <TextBlock Classes="Warning" Text="{Binding OverwriteWarning}" IsVisible="{Binding Overwrite}" />
           </StackPanel>
         </Border>
 
-        <Expander Header="{loc:Tr Export.Advanced}" IsEnabled="{Binding !IsRunning}">
+        <Border x:Name="SelectionCard" Classes="Card" IsVisible="{Binding ShowSelectionCard}" IsEnabled="{Binding !IsRunning}"
+                Padding="20,14" BorderBrush="{DynamicResource Brush.Accent}">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <StackPanel Grid.Column="0">
+              <TextBlock Classes="CardTitle" Text="{loc:Tr Export.Selection.Title}" FontSize="14" />
+              <TextBlock Classes="Hint" Text="{Binding SelectionContext}" TextWrapping="Wrap"
+                         IsVisible="{Binding SelectionContext, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              <TextBlock Classes="Hint" Text="{Binding SelectionText}" TextWrapping="Wrap" />
+              <TextBlock Classes="Hint" Text="{Binding SelectionFilters}" TextWrapping="Wrap"
+                         IsVisible="{Binding HasSelectionFilters}" />
+              <Button Classes="Link" Content="{loc:Tr Export.Selection.BackToBrowser}" Command="{Binding OpenBrowserCommand}"
+                      IsVisible="{Binding HasStaleBrowserSelection}" />
+            </StackPanel>
+            <Button Grid.Column="1" Content="{loc:Tr Export.Selection.Clear}" Command="{Binding ClearSelectionCommand}" VerticalAlignment="Center" />
+          </Grid>
+        </Border>
+
+        <Expander x:Name="AdvancedSection" Header="{loc:Tr Export.Advanced}" IsEnabled="{Binding !IsRunning}">
           <StackPanel Spacing="8">
             <WrapPanel>
-              <Button Content="{loc:Tr Export.DryRun}" Command="{Binding DryRunCommand}"
-                      ToolTip.Tip="{loc:Tr Export.DryRun.Hint}" AutomationProperties.AutomationId="DryRunButton"
-                      Margin="0,0,8,6" />
               <Button Content="{loc:Tr Export.Recipe.Menu}" IsEnabled="{Binding CanRun}" Margin="0,0,0,6">
                 <Button.Flyout>
                   <MenuFlyout>
@@ -291,7 +286,7 @@
             </Expander>
 
             <!-- Export options -->
-            <Expander>
+            <Expander x:Name="FiltersSection">
               <Expander.Header>
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14" Margin="4,2">
                   <TextBlock Grid.Column="0" Classes="CardTitle" FontSize="15" Text="{loc:Tr Export.Options.Title}" VerticalAlignment="Center" />
@@ -333,11 +328,11 @@
                 <Grid ColumnDefinitions="*,*" ColumnSpacing="16">
                   <StackPanel Grid.Column="0">
                     <TextBlock Classes="Label" Text="{loc:Tr Export.Include}" />
-                    <TextBox Classes="Mono" Text="{Binding IncludeRegex}" Watermark="^MyGame/Content/Characters/" />
+                    <TextBox x:Name="IncludeRegexBox" Classes="Mono" Text="{Binding IncludeRegex}" Watermark="^MyGame/Content/Characters/" />
                   </StackPanel>
                   <StackPanel Grid.Column="1">
                     <TextBlock Classes="Label" Text="{loc:Tr Export.Exclude}" />
-                    <TextBox Classes="Mono" Text="{Binding ExcludeRegex}" Watermark="^Engine/" />
+                    <TextBox x:Name="ExcludeRegexBox" Classes="Mono" Text="{Binding ExcludeRegex}" Watermark="^Engine/" />
                   </StackPanel>
                 </Grid>
                 <TextBlock Classes="Warning" Text="{loc:Tr Export.Filters.LegacyIoStore}" IsVisible="{Binding ShowFilterIoStoreWarning}" />
@@ -401,7 +396,7 @@
             </Expander>
 
             <!-- Helper binaries -->
-            <Expander>
+            <Expander x:Name="ToolsSection">
               <Expander.Header>
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14" Margin="4,2">
                   <TextBlock Grid.Column="0" Classes="CardTitle" FontSize="15" Text="{loc:Tr Export.Tools.Title}" VerticalAlignment="Center" />
@@ -472,6 +467,26 @@
           </StackPanel>
         </Expander>
 
+        <TextBlock Classes="Error" Text="{Binding AdvancedStepError}" TextWrapping="Wrap"
+                   IsVisible="{Binding AdvancedStepError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+        <!-- Destination -->
+        <Border Classes="Card" IsEnabled="{Binding !IsRunning}">
+          <StackPanel>
+            <TextBlock Classes="CardTitle" Text="{loc:Tr Export.Step.Output}" Margin="0,0,0,10" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBox x:Name="OutputPathBox" Grid.Column="0" AutomationProperties.AutomationId="OutputPath" Text="{Binding OutputPath}"
+                       AutomationProperties.Name="{loc:Tr Export.Out.Title}"
+                       Watermark="{loc:Tr Export.Out.Placeholder}" />
+              <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFolder}" Command="{Binding BrowseOutputCommand}" />
+            </Grid>
+            <TextBlock Classes="Error" Text="{Binding OutputStepError}" TextWrapping="Wrap"
+                       IsVisible="{Binding OutputStepError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <TextBlock Classes="Hint" Text="{loc:Tr Export.Out.Hint}" IsVisible="{Binding !Overwrite}" />
+            <TextBlock Classes="Warning" Text="{Binding OverwriteWarning}" IsVisible="{Binding Overwrite}" />
+          </StackPanel>
+        </Border>
+
         <!-- Hardware load while the run goes on, kept afterwards for a look back -->
         <Expander Header="{loc:Tr Export.Performance}" IsVisible="{Binding Performance.IsVisible}">
           <views:PerformancePanel DataContext="{Binding Performance}" />
@@ -483,7 +498,7 @@
             <TextBlock Classes="CardTitle" Classes.OutcomeWarning="{Binding OutcomeWarning}"
                        Text="{Binding SummaryTitle}" TextWrapping="Wrap"
                        IsVisible="{Binding SummaryTitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-            <StackPanel IsVisible="{Binding HasError}" Spacing="6">
+            <StackPanel IsVisible="{Binding ShowRunError}" Spacing="6">
               <TextBlock Text="{Binding ErrorHeadline}" Classes="Error" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap" />
               <TextBlock Text="{Binding ErrorHint}" Classes="Mono" TextWrapping="Wrap"
                          IsVisible="{Binding ErrorHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -548,8 +563,8 @@
             <TextBlock Classes="Status" Text="{Binding ReadinessText}" TextWrapping="Wrap"
                        IsVisible="{Binding !HasReadinessField}" />
             <Button Classes="Link" Command="{Binding FocusReadinessFieldCommand}" IsVisible="{Binding HasReadinessField}"
-                    AutomationProperties.Name="{Binding ReadinessText}">
-              <TextBlock Text="{Binding ReadinessText}" TextWrapping="Wrap" />
+                    AutomationProperties.Name="{Binding ReadinessText}" ToolTip.Tip="{Binding ReadinessText}">
+              <TextBlock Text="{loc:Tr Workflow.GoToIssue}" TextWrapping="Wrap" />
             </Button>
           </Panel>
           <Button Grid.Column="2" Classes="Link" Content="{loc:Tr Export.SwitchToRaw}"
@@ -589,13 +604,17 @@
           <TextBlock Grid.Row="2" Text="{Binding ProgressRawBudget}" Classes="Hint" IsVisible="{Binding HasRawBudgetProgress}" />
         </Grid>
 
-        <Button Grid.Row="1" Grid.Column="0" Content="{loc:Tr Export.Continue.Button}" Command="{Binding ContinuePreviousCommand}"
-                IsVisible="{Binding ShowPreviousRun}" AutomationProperties.AutomationId="ContinuePreviousButton" HorizontalAlignment="Left" />
-        <Button Grid.Row="1" Grid.Column="1" AutomationProperties.AutomationId="CancelButton" Classes="Danger" Content="{loc:Tr Export.Cancel}"
-                Command="{Binding CancelCommand}" IsVisible="{Binding CanCancel}" />
-        <Button Grid.Row="1" Grid.Column="2" AutomationProperties.AutomationId="StartButton"
-                Classes.Primary="{Binding CanStart}" Content="{loc:Tr Export.Start}"
-                Command="{Binding StartCommand}" />
+        <WrapPanel Grid.Row="1" Grid.ColumnSpan="3" HorizontalAlignment="Right">
+          <Button Content="{loc:Tr Export.Continue.Button}" Command="{Binding ContinuePreviousCommand}"
+                  IsVisible="{Binding ShowPreviousRun}" AutomationProperties.AutomationId="ContinuePreviousButton" Margin="0,0,8,4" />
+          <Button AutomationProperties.AutomationId="CancelButton" Classes="Danger" Content="{loc:Tr Export.Cancel}"
+                  Command="{Binding CancelCommand}" IsVisible="{Binding CanCancel}" Margin="0,0,8,4" />
+          <Button Content="{loc:Tr Export.DryRun}" Command="{Binding DryRunCommand}"
+                  ToolTip.Tip="{loc:Tr Export.DryRun.Hint}" AutomationProperties.AutomationId="DryRunButton"
+                  Margin="0,0,8,4" />
+          <Button AutomationProperties.AutomationId="StartButton" Classes="Primary" Content="{loc:Tr Export.Start}"
+                  Command="{Binding StartCommand}" Margin="0,0,0,4" />
+        </WrapPanel>
       </Grid>
     </Border>
   </Grid>

@@ -20,7 +20,7 @@ public enum EngineSource { None, Detecting, Detected, Unsupported, Manual, NotDe
 /// <summary>What the automatic look at the source has found so far.</summary>
 public enum ScanPhase { None, Missing, Pending, Ready, Failed, Cancelled }
 
-internal enum ExportField { Source, Output, Engine, Aes, Mappings }
+internal enum ExportField { Source, Result, Output, Engine, Aes, Mappings, Include, Exclude, Tools }
 internal enum ExportSelectionOrigin { Form, Browser, Compare }
 
 public sealed record GameOption(EGame Value, string Label)
@@ -76,20 +76,13 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _paksPath = "";
     [ObservableProperty] private GameOption _selectedGame;
     [ObservableProperty] private string _aesText = "";
-
-    [ObservableProperty] private ScanPhase _scanPhase;
-    [ObservableProperty] private string _scanError = "";
-    [ObservableProperty] private int _containerCount;
-    [ObservableProperty] private int _entryCount;
-    [ObservableProperty] private int _lockedCount;
+    private bool _invalidAesKey;
 
     [ObservableProperty] private EngineSource _engineSource;
     [ObservableProperty] private string _detectedEngine = "";
     [ObservableProperty] private bool _engineEditorOpen;
     [ObservableProperty] private bool _aesRequested;
 
-    /// <summary>Bumped by every change that makes a running scan's answer stale.</summary>
-    private int _scanGeneration;
     private bool _scanQueued;
     private bool _notifyNextScanFailure;
     /// <summary>The container folder the engine version was last detected for.</summary>
@@ -138,6 +131,8 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
     [ObservableProperty] private int _maxInFlightMiB = 256;
     [ObservableProperty] private string _includeRegex = "";
     [ObservableProperty] private string _excludeRegex = "";
+    private bool _invalidIncludeFilter;
+    private bool _invalidExcludeFilter;
     [ObservableProperty] private bool _skipWorlds;
     [ObservableProperty] private bool _exportMaterials;
     [ObservableProperty] private bool _rawPackages;
@@ -246,12 +241,14 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ZlibDefault));
         OnPropertyChanged(nameof(VgmStreamDefault));
         OnPropertyChanged(nameof(FFmpegDefault));
+        RefreshReadiness();
         RefreshCommandLine();
     }
 
     // ---------------------------------------------------------------- run state
 
     [ObservableProperty] private RunState _state = RunState.Idle;
+    private DiagnosticCategory _runFailureCategory;
     [ObservableProperty] private double _progressFraction;
     [ObservableProperty] private bool _progressIndeterminate;
     [ObservableProperty] private string _progressProcessed = "";
@@ -315,6 +312,26 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
     public bool HasRawBudgetProgress => !string.IsNullOrEmpty(ProgressRawBudget);
     public bool CanCancel => State is RunState.Scanning or RunState.Running or RunState.Preparing;
     public bool HasError => !string.IsNullOrEmpty(ErrorHeadline);
+    public DiagnosticCategory OutcomeCategory => State switch
+    {
+        RunState.Cancelled => DiagnosticCategory.Cancelled,
+        _ => _runFailureCategory
+    };
+
+    internal WorkflowStep FailureStep => _runFailureCategory switch
+    {
+        DiagnosticCategory.Source => WorkflowStep.Source,
+        DiagnosticCategory.Mappings or DiagnosticCategory.Tool => WorkflowStep.Review,
+        _ => WorkflowStep.Run
+    };
+
+    public bool ShowRunError => HasError && FailureStep == WorkflowStep.Run;
+    public string SourceFailureText => HasError && FailureStep == WorkflowStep.Source ? FailureText : "";
+    public string ReviewFailureText => HasError && FailureStep == WorkflowStep.Review ? FailureText
+        : ScanPhase == ScanPhase.Failed && ScanCategory is DiagnosticCategory.Mappings or DiagnosticCategory.Tool
+            ? ScanError : "";
+
+    private string FailureText => ErrorHint.Length == 0 ? ErrorHeadline : ErrorHeadline + Environment.NewLine + ErrorHint;
     public bool HasSummary => Summary.Count > 0;
     public bool HasOutcome => HasError || !string.IsNullOrEmpty(SummaryTitle);
     public bool ShowProgress => IsRunning;
@@ -339,9 +356,7 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
         _ => L["Status.Idle"]
     };
 
-    /// <summary>Raised after a successful scan; the shell hands the result to the Browser tab.</summary>
-    public event Action<ScanResult>? Scanned;
-    internal event Action? SourceChanged;
+    internal ActiveGameContext ActiveGame { get; }
     internal event Action<ExportField>? FocusFieldRequested;
     internal event Action? BrowserRequested;
     internal event Action? LogRequested;
@@ -363,6 +378,7 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
         _autoScan = autoScan;
         _persistPreferences = persistPreferences;
         _trackPerformance = trackPerformance;
+        ActiveGame = new ActiveGameContext(ToOptions);
 
         _selectedGame = Games.FirstOrDefault(g => g.Value == EGame.GAME_UE5_3) ?? Games[0];
         _selectedMode = Modes[0];
@@ -377,6 +393,7 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
         _threads = Math.Max(1, settings.DefaultThreads);
 
         _scanTimer.Tick += OnScanTick;
+        ActiveGame.Changed += OnActiveGameChanged;
 
         LoadFromSettings();
 
@@ -462,19 +479,17 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        _scanGeneration++;
         _progressGeneration++;
         _scanQueued = false;
         _scanTimer.Stop();
         _scanTimer.Tick -= OnScanTick;
+        ActiveGame.Changed -= OnActiveGameChanged;
         _service.ProgressChanged -= OnProgress;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
         _service.Cancel();
         Performance.Dispose();
         _previousRun = null;
         CopyToClipboard = null;
-        Scanned = null;
-        SourceChanged = null;
         FocusFieldRequested = null;
         BrowserRequested = null;
         LogRequested = null;
@@ -512,7 +527,8 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
         nameof(CanSample), nameof(HasSample), nameof(SampleStatus), nameof(SampleCoverage), nameof(SampleCoverageRows), nameof(SampleRows),
         nameof(SampleError), nameof(SelectedSampleType), nameof(SamplesPerType),
         nameof(CanSwitchToRaw), nameof(ResultDescription), nameof(AudioFormatNote), nameof(OutcomeSource), nameof(OutcomeDestination),
-        nameof(OutcomeWarning),
+        nameof(OutcomeWarning), nameof(OutcomeCategory), nameof(SourceFailureText), nameof(ReviewFailureText),
+        nameof(ShowRunError), nameof(ScanCategory), nameof(SourceScanText), nameof(SourceStepError), nameof(ResultStepError), nameof(OutputStepError), nameof(AdvancedStepError),
         nameof(ShowSelectionCard), nameof(SelectionContext), nameof(SelectionFilters), nameof(HasSelectionFilters),
         nameof(HasStaleBrowserSelection), nameof(HasCurrentIndex), nameof(HasOutcome), nameof(ShowApplicationLog),
         nameof(RetocDefault), nameof(OodleDefault), nameof(ZlibDefault), nameof(VgmStreamDefault), nameof(FFmpegDefault)
@@ -526,6 +542,7 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
         switch (name)
         {
             case nameof(State):
+                OnPropertyChanged(nameof(OutcomeCategory));
                 OnPropertyChanged(nameof(IsBusy));
                 OnPropertyChanged(nameof(IsRunning));
                 OnPropertyChanged(nameof(CanRun));
@@ -545,14 +562,25 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
                 break;
 
             case nameof(PaksPath):
-            case nameof(OutputPath):
+                ClearInlineDiagnostic();
+                RefreshSourceStatus();
+                RefreshReadiness();
+                break;
+
             case nameof(UsmapPath):
-            case nameof(ScanError):
-            case nameof(LockedCount):
-            case nameof(ContainerCount):
-            case nameof(EntryCount):
-            case nameof(SelectedGame):
+                ClearInlineDiagnostic(DiagnosticCategory.Mappings);
+                RefreshSourceStatus();
+                RefreshReadiness();
+                break;
+
             case nameof(AesText):
+            case nameof(SelectedGame):
+                ClearInlineDiagnostic(DiagnosticCategory.Source);
+                RefreshSourceStatus();
+                RefreshReadiness();
+                break;
+
+            case nameof(OutputPath):
             case nameof(AesRequested):
             case nameof(EngineSource):
             case nameof(DetectedEngine):
@@ -582,10 +610,15 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
                 break;
 
             case nameof(ErrorHeadline):
+                RefreshDiagnosticDetails();
                 OnPropertyChanged(nameof(HasError));
                 OnPropertyChanged(nameof(HasOutcome));
                 OnPropertyChanged(nameof(ShowApplicationLog));
                 break;
+            case nameof(ErrorHint):
+                RefreshDiagnosticDetails();
+                break;
+
             case nameof(SummaryTitle):
                 OnPropertyChanged(nameof(HasOutcome));
                 break;
@@ -620,8 +653,9 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(ResultDescription));
         if (name is nameof(SkipAssets) or nameof(SkipAudioConvert) or nameof(SelectedAudioFormat))
             OnPropertyChanged(nameof(AudioFormatNote));
+        if (ToolProperties.Contains(name)) ClearInlineDiagnostic(DiagnosticCategory.Tool);
         if (OptionProperties.Contains(name) || ToolProperties.Contains(name)) RefreshSummaries();
-        if (name == nameof(Overwrite)) RefreshReadiness();
+        if (name == nameof(Overwrite) || ToolProperties.Contains(name)) RefreshReadiness();
         if (!PresentationProperties.Contains(name)) RefreshCommandLine();
     }
 
@@ -638,24 +672,22 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
 
     partial void OnPaksPathChanged(string value)
     {
+        InvalidateScan();
         SetSelection(null);
         _sampleResult = null;
         SampleError = "";
         RefreshSampleResult();
         _failedInputPaths = [];
         RefreshFailedSelection();
-        SourceChanged?.Invoke();
         _detectedFor = null;
         _autoMappings = null;
         _mappingsAmbiguous = false;
         _hasIoStore = false;
-        ContainerCount = EntryCount = LockedCount = 0;
-        ScanError = "";
         AesRequested = false;
         EngineEditorOpen = false;
         if (!string.Equals(_gameChosenFor, value.Trim(), StringComparison.OrdinalIgnoreCase)) _gameChosenFor = null;
         EngineSource = _gameChosenFor is not null ? EngineSource.Manual : EngineSource.None;
-        ScheduleScan(TimeSpan.FromMilliseconds(500));
+        QueueScan(TimeSpan.FromMilliseconds(500));
     }
 
     partial void OnSelectedGameChanged(GameOption value)
@@ -668,7 +700,15 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
         ScheduleScan(TimeSpan.FromMilliseconds(300));
     }
 
-    partial void OnAesTextChanged(string value) => ScheduleScan(TimeSpan.FromMilliseconds(1200));
+    partial void OnAesTextChanged(string value)
+    {
+        _invalidAesKey = !Cli.AreAesKeysValid(ReadAesKeys());
+        if (LockedCount > 0) AesRequested = true;
+        ScheduleScan(TimeSpan.FromMilliseconds(1200));
+    }
+
+    partial void OnUsmapPathChanged(string value) => ScheduleScan(TimeSpan.FromMilliseconds(500));
+    partial void OnPlatformChanged(EnumOption<ETexturePlatform> value) => ScheduleScan(TimeSpan.FromMilliseconds(300));
 
     private void SetGame(GameOption? game)
     {
@@ -678,31 +718,55 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
         finally { _settingGame = false; }
     }
 
-    private void ScheduleScan(TimeSpan delay)
+    private void OnActiveGameChanged()
+    {
+        OnPropertyChanged(nameof(ContainerCount));
+        OnPropertyChanged(nameof(LockedCount));
+        OnPropertyChanged(nameof(EntryCount));
+        OnPropertyChanged(nameof(ScanError));
+        OnPropertyChanged(nameof(ScanCategory));
+        OnPropertyChanged(nameof(SourceScanText));
+        RefreshDiagnosticDetails();
+        OnPropertyChanged(nameof(ScanPhase));
+    }
+
+    private void InvalidateScan()
     {
         if (_disposed) return;
-        _scanGeneration++;
+        ActiveGame.Invalidate(PaksPath.Trim());
+        if (State == RunState.Scanning) _service.Cancel();
+    }
+
+    private void ScheduleScan(TimeSpan delay)
+    {
+        InvalidateScan();
+        QueueScan(delay);
+    }
+
+    private void QueueScan(TimeSpan delay)
+    {
+        if (_disposed) return;
         _scanTimer.Stop();
 
         if (!_autoScan)
         {
-            ScanPhase = ScanPhase.None;
+            ActiveGame.SetPhase(ScanPhase.None);
             return;
         }
 
         if (string.IsNullOrWhiteSpace(PaksPath))
         {
-            ScanPhase = ScanPhase.None;
+            ActiveGame.SetPhase(ScanPhase.None);
             return;
         }
 
         if (!SourceExists)
         {
-            ScanPhase = ScanPhase.Missing;
+            ActiveGame.SetPhase(ScanPhase.Missing);
             return;
         }
 
-        ScanPhase = ScanPhase.Pending;
+        ActiveGame.SetPhase(ScanPhase.Pending);
         _scanTimer.Interval = delay;
         _scanTimer.Start();
     }
@@ -720,18 +784,19 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var generation = _scanGeneration;
+        if (HasCurrentIndex) InvalidateScan();
+        var generation = ActiveGame.Generation;
         var notifyFailure = _notifyNextScanFailure;
         _notifyNextScanFailure = false;
         var paks = PaksPath.Trim().Trim('"');
         var output = NullIfEmpty(OutputPath);
-        ScanPhase = ScanPhase.Pending;
+        ActiveGame.SetPhase(ScanPhase.Pending);
         RunState? previous = null;
 
         try
         {
             var resolved = await Task.Run(() => Discovery.ResolvePaksDirectory(paks));
-            if (generation != _scanGeneration) return;
+            if (!IsCurrentScan(generation)) return;
 
             if (!string.Equals(_detectedFor, resolved, StringComparison.OrdinalIgnoreCase))
             {
@@ -739,14 +804,14 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
                 {
                     EngineSource = EngineSource.Detecting;
                     var version = await Task.Run(() => EngineDetection.DetectFromContainers(resolved));
-                    if (generation != _scanGeneration) return;
+                    if (!IsCurrentScan(generation)) return;
                     ApplyDetectedEngine(version);
                 }
                 _detectedFor = resolved;
             }
 
             var hasIoStore = await Task.Run(() => Discovery.HasIoStoreContainers(resolved));
-            if (generation != _scanGeneration) return;
+            if (!IsCurrentScan(generation)) return;
 
             string? mappings;
             var mappingsAmbiguous = false;
@@ -760,7 +825,7 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
                 mappingsAmbiguous = true;
             }
 
-            if (generation != _scanGeneration) return;
+            if (!IsCurrentScan(generation)) return;
             _hasIoStore = hasIoStore;
             _autoMappings = mappings;
             _mappingsAmbiguous = mappingsAmbiguous;
@@ -772,27 +837,36 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
 
             previous = State;
             State = RunState.Scanning;
+            if (!IsCurrentScan(generation)) return;
             var result = await _service.ScanAsync(BuildOptions(includeSelection: false));
-            if (generation == _scanGeneration)
+            if (!IsCurrentScan(generation)) return;
+            if (State == RunState.Cancelling)
             {
-                ContainerCount = result.Containers.Count(c => !c.IsLocked);
-                LockedCount = result.Containers.Count(c => c.IsLocked);
-                EntryCount = result.Files.Count;
-                ScanError = "";
-                Scanned?.Invoke(result);
-                if (generation == _scanGeneration) ScanPhase = ScanPhase.Ready;
+                ShowScanCancelled();
+                return;
             }
+
+            ActiveGame.Publish(generation, result);
         }
         catch (OperationCanceledException) when (State == RunState.Cancelling)
         {
-            if (generation == _scanGeneration) ScanPhase = ScanPhase.Cancelled;
+            if (IsCurrentScan(generation)) ShowScanCancelled();
         }
         catch (Exception e)
         {
-            if (generation == _scanGeneration)
+            if (IsCurrentScan(generation))
             {
-                FailScan(e is UserFacingException u ? u.Headline : e.Message);
-                if (e is not UserFacingException) Log.Error(e.ToString());
+                if (e is UserFacingException known)
+                {
+                    known.ClassifyIfUnspecified(DiagnosticCategory.Source);
+                    ActiveGame.SetPhase(ScanPhase.Failed, known.Headline, known.Category);
+                    Log.Problem(known);
+                }
+                else
+                {
+                    ActiveGame.SetPhase(ScanPhase.Failed, e.Message, DiagnosticCategory.Source);
+                    Log.Error(e.ToString(), DiagnosticCategory.Source);
+                }
                 if (notifyFailure) Notify("Notification.Scan.Failed.Title",
                     e is UserFacingException user ? user.Headline : e.Message,
                     AppNotificationSeverity.Error);
@@ -811,11 +885,13 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void FailScan(string message)
+    private void ShowScanCancelled()
     {
-        ScanError = message;
-        ScanPhase = ScanPhase.Failed;
+        ActiveGame.SetPhase(ScanPhase.Cancelled);
+        Log.Warn(L["Status.Cancelled"], DiagnosticCategory.Cancelled);
     }
+
+    private bool IsCurrentScan(long generation) => !_disposed && generation == ActiveGame.Generation;
 
     private void ApplyDetectedEngine(string? version)
     {
@@ -842,7 +918,7 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
     {
         if (_disposed || !_scanQueued) return;
         _scanQueued = false;
-        ScheduleScan(TimeSpan.FromMilliseconds(100));
+        QueueScan(TimeSpan.FromMilliseconds(100));
     }
 
     [RelayCommand(CanExecute = nameof(CanRun))]
@@ -879,9 +955,17 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
 
     // ---------------------------------------------------------------- what the form shows about the source
 
-    public bool HasSource => !string.IsNullOrWhiteSpace(PaksPath);
-    public bool HasCurrentIndex => ScanPhase == ScanPhase.Ready;
-    internal long ScanGeneration => _scanGeneration;
+    public ScanPhase ScanPhase => ActiveGame.Phase;
+    public string ScanError => ActiveGame.Error;
+    public DiagnosticCategory ScanCategory => ActiveGame.Category;
+    public string SourceScanText => ScanPhase == ScanPhase.Failed && ScanCategory is DiagnosticCategory.Mappings or DiagnosticCategory.Tool
+        ? L["Diagnostic.Export.CheckReview"] : ScanText;
+    public int ContainerCount => (ActiveGame.Index?.Containers.Count ?? 0) - LockedCount;
+    public int LockedCount => ActiveGame.Index?.Containers.Count(container => container.IsLocked) ?? 0;
+    public int EntryCount => ActiveGame.Index?.Files.Count ?? 0;
+    public bool HasSource => ActiveGame.SourcePath.Length > 0;
+    public bool HasCurrentIndex => ActiveGame.Index is not null;
+    internal long ScanGeneration => ActiveGame.Generation;
 
     public string EngineText => EngineSource switch
     {
@@ -897,16 +981,10 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
     public bool EngineNeedsAttention => EngineSource is EngineSource.Unsupported or EngineSource.NotDetected;
     public bool ShowEngineSelector => EngineEditorOpen || EngineNeedsAttention;
 
-    public string ScanText => ScanPhase switch
-    {
-        ScanPhase.Missing => L["Export.Scan.Missing"],
-        ScanPhase.Pending => L["Export.Scan.Running"],
-        ScanPhase.Failed => ScanError,
-        ScanPhase.Cancelled => L["Status.Cancelled"],
-        ScanPhase.Ready => L.Format("Export.Scan.Result", ContainerCount + LockedCount, EntryCount,
-            LockedCount > 0 ? L.Format("Export.Scan.Locked", LockedCount) : L["Export.Scan.NoneLocked"]),
-        _ => ""
-    };
+    public string ScanText => ScanPhase == ScanPhase.Ready
+        ? L.Format("Export.Scan.Result", ContainerCount + LockedCount, EntryCount,
+            LockedCount > 0 ? L.Format("Export.Scan.Locked", LockedCount) : L["Export.Scan.NoneLocked"])
+        : ActiveGame.ScanStatus;
 
     public bool ShowScanLine => ScanPhase != ScanPhase.None;
     public bool ScanIsProblem => ScanPhase is ScanPhase.Missing or ScanPhase.Failed;
@@ -942,8 +1020,10 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
             (!string.IsNullOrWhiteSpace(UsmapPath) && !File.Exists(UsmapPath.Trim())) ||
             (string.IsNullOrWhiteSpace(UsmapPath) && _autoMappings is null && (_mappingsAmbiguous || IsUE5)));
 
-    public bool MappingsIsWarning => MappingsProblem;
-    public bool MappingsIsNormal => !MappingsProblem;
+    public bool MappingsPathInvalid => !string.IsNullOrWhiteSpace(UsmapPath) && !File.Exists(UsmapPath.Trim());
+    public bool ShowMappings => NeedsMappings || MappingsPathInvalid;
+    public bool MappingsIsWarning => MappingsProblem && !MappingsPathInvalid;
+    public bool MappingsIsNormal => !MappingsProblem && !MappingsPathInvalid;
 
     public string OverwriteWarning => L["Export.Out.OverwriteWarning"];
 
@@ -958,7 +1038,8 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
                      nameof(ShowEngineSelector), nameof(ScanText), nameof(ShowScanLine), nameof(ScanIsProblem),
                      nameof(ScanIsWarning), nameof(ScanIsNormal), nameof(CanRescan), nameof(ShowAes),
                      nameof(CanAddAesKey), nameof(AesPrompt), nameof(HasAesPrompt), nameof(MappingsText),
-                     nameof(MappingsIsWarning), nameof(MappingsIsNormal), nameof(ShowFilterIoStoreWarning)
+                     nameof(MappingsIsWarning), nameof(MappingsIsNormal), nameof(MappingsPathInvalid),
+                     nameof(ShowMappings), nameof(ShowFilterIoStoreWarning)
                  })
             OnPropertyChanged(property);
     }
@@ -1010,20 +1091,83 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
         }
     }
 
+    public string SourceStepError => !HasSource ? L["Export.Ready.NoSource"]
+        : _invalidAesKey ? L["Workflow.Aes.Invalid"]
+        : ModeIssue == LegacyIoStoreIssue.MultipleKeys ? L["Export.Ready.IoStoreKeys"] : "";
+
+    public string ResultStepError => HasStaleBrowserSelection ? L["Export.Ready.StaleSelection"]
+        : SelectedPaths is { Count: 0 } ? L["Export.Ready.EmptySelection"]
+        : ModeIssue == LegacyIoStoreIssue.FilteredSelection ? L["Export.Ready.IoStoreSelection"] : "";
+
+    public string AdvancedStepError => AdvancedProblem.Text;
+
+    private (string Text, ExportField Field) AdvancedProblem
+    {
+        get
+        {
+            if (_invalidIncludeFilter) return (L.Format("Export.Step.BadFilter", L["Export.Include"]), ExportField.Include);
+            if (_invalidExcludeFilter) return (L.Format("Export.Step.BadFilter", L["Export.Exclude"]), ExportField.Exclude);
+
+            var options = ToToolchainOptions();
+            (string? Path, string Label)[] tools =
+            [
+                (options.RetocPath, "Tools.Retoc"), (options.OodlePath, "Tools.Oodle"),
+                (options.ZlibPath, "Tools.Zlib"), (options.VgmStreamPath, "Tools.Vgmstream"),
+                (options.FFmpegPath, "Tools.FFmpeg"), (options.RadAudioDecoderPath, "Tools.RadAudioDecoder"),
+                (options.CriHcaKeyPath, "Tools.CriHcaKey")
+            ];
+            foreach (var (path, label) in tools)
+                if (path is not null && !File.Exists(path))
+                    return (L.Format("Export.Step.MissingTool", L[label]), ExportField.Tools);
+            return ("", ExportField.Tools);
+        }
+    }
+
+    partial void OnIncludeRegexChanged(string value) => _invalidIncludeFilter = IsInvalidFilter(value, "--include");
+    partial void OnExcludeRegexChanged(string value) => _invalidExcludeFilter = IsInvalidFilter(value, "--exclude");
+
+    private static bool IsInvalidFilter(string value, string option)
+    {
+        try { _ = Cli.CompileFilter(value, option); }
+        catch (UserFacingException) { return true; }
+        return false;
+    }
+
+    public string OutputStepError
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(OutputPath)) return L["Export.Ready.NoOutput"];
+            try
+            {
+                var path = Path.GetFullPath(OutputPath.Trim());
+                var root = Path.GetPathRoot(path)!;
+                var parts = path[root.Length..].Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                var invalid = Path.GetInvalidFileNameChars();
+                if (parts.Any(part => part.IndexOfAny(invalid) >= 0)) return L["Export.Out.InvalidPath"];
+                if (File.Exists(path) || File.Exists(Path.GetDirectoryName(path))) return L["Export.Out.IsFile"];
+            }
+            catch (Exception error) when (error is ArgumentException or IOException or NotSupportedException)
+            {
+                return L["Export.Out.InvalidPath"];
+            }
+
+            return "";
+        }
+    }
+
     private (Readiness Level, string Text, ExportField? Field) ReadinessDetails
     {
         get
         {
-            if (string.IsNullOrWhiteSpace(PaksPath)) return (Readiness.Blocked, L["Export.Ready.NoSource"], ExportField.Source);
+            if (!HasSource) return (Readiness.Blocked, SourceStepError, ExportField.Source);
             if (ScanPhase == ScanPhase.Missing) return (Readiness.Blocked, L["Export.Scan.Missing"], ExportField.Source);
-            if (string.IsNullOrWhiteSpace(OutputPath)) return (Readiness.Blocked, L["Export.Ready.NoOutput"], ExportField.Output);
-            if (HasStaleBrowserSelection) return (Readiness.Blocked, L["Export.Ready.StaleSelection"], null);
-            if (SelectedPaths is { Count: 0 }) return (Readiness.Blocked, L["Export.Ready.EmptySelection"], null);
-            var modeIssue = ModeIssue;
-            if (modeIssue == LegacyIoStoreIssue.FilteredSelection)
-                return (Readiness.Blocked, L["Export.Ready.IoStoreSelection"], null);
-            if (modeIssue == LegacyIoStoreIssue.MultipleKeys)
-                return (Readiness.Blocked, L["Export.Ready.IoStoreKeys"], ExportField.Aes);
+            if (OutputStepError is { Length: > 0 } output) return (Readiness.Blocked, output, ExportField.Output);
+            if (ResultStepError is { Length: > 0 } result) return (Readiness.Blocked, result, ExportField.Result);
+            if (SourceStepError is { Length: > 0 } source) return (Readiness.Blocked, source, ExportField.Aes);
+            if (MappingsPathInvalid) return (Readiness.Blocked, MappingsText, ExportField.Mappings);
+            if (AdvancedProblem is ({ Length: > 0 } advanced, var advancedField))
+                return (Readiness.Blocked, advanced, advancedField);
             if (ScanPhase == ScanPhase.Pending) return (Readiness.Warning, L["Export.Scan.Running"], null);
             if (ScanPhase == ScanPhase.Failed) return (Readiness.Warning, L.Format("Export.Ready.ScanFailed", ScanError), null);
             if (LockedCount > 0) return (Readiness.Warning, L.Format("Export.Ready.Locked", LockedCount), ExportField.Aes);
@@ -1065,6 +1209,10 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsReadinessWarning));
         OnPropertyChanged(nameof(IsReadinessOk));
         OnPropertyChanged(nameof(HasReadinessField));
+        OnPropertyChanged(nameof(SourceStepError));
+        OnPropertyChanged(nameof(ResultStepError));
+        OnPropertyChanged(nameof(OutputStepError));
+        OnPropertyChanged(nameof(AdvancedStepError));
         OnPropertyChanged(nameof(CanStart));
         OnPropertyChanged(nameof(CanSwitchToRaw));
         SwitchToRawCommand.NotifyCanExecuteChanged();
@@ -1076,14 +1224,16 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
 
     public Options ToOptions() => BuildOptions(includeSelection: true);
 
-    private Options BuildOptions(bool includeSelection) => new()
+    internal Options ToToolchainOptions() => BuildOptions(includeSelection: false, includeKeys: false);
+
+    private Options BuildOptions(bool includeSelection, bool includeKeys = true) => new()
     {
         PaksDirectory = PaksPath.Trim(),
         OutputDirectory = OutputPath.Trim(),
         UsmapPath = NullIfEmpty(UsmapPath),
         Game = SelectedGame.Value,
         Mode = SelectedMode.Mode,
-        AesKeys = ReadAesKeys(),
+        AesKeys = includeKeys ? ReadAesKeys() : [],
         Threads = Math.Max(1, Threads),
         MaxInFlightBytes = checked((long)Math.Max(0, MaxInFlightMiB) * 1024 * 1024),
         IncludeRegex = string.IsNullOrEmpty(IncludeRegex) ? null : IncludeRegex,
@@ -1126,8 +1276,11 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
 
     private void RefreshCommandLine()
     {
-        try { CommandLine = Cli.FormatCommand(BuildOptions(includeSelection: false)); }
-        catch { CommandLine = ""; }
+        try
+        {
+            CommandLine = Cli.FormatCommand(BuildOptions(includeSelection: false, includeKeys: false));
+        }
+        catch (ArgumentException) { CommandLine = ""; }
     }
 
     private string SelectionFilePath => Path.Combine(OutputPath.Trim(), "_selection.txt");
@@ -1266,7 +1419,7 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
         if (game is null) return;
 
         OutputPath = game.OutputPath;
-        AesText = string.Join(Environment.NewLine, game.AesKeys);
+        AesText = string.Join(Environment.NewLine, _settings.ReadKeys(game));
         UsmapPath = game.UsmapPath;
         if (Enum.TryParse<ExportMode>(game.Mode, out var m))
             SelectedMode = Modes.FirstOrDefault(x => x.Mode == m) ?? SelectedMode;
@@ -1375,6 +1528,7 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
             if (_disposed) return;
             LastOutputDirectory = summary.OutputDirectory;
             ShowSummary(summary, options.Mode);
+            if (summary.FailedInputPaths.Count > 0) _runFailureCategory = DiagnosticCategory.File;
             if (!summary.Cancelled && options.PaksDirectory == PaksPath.Trim())
                 _failedInputPaths = summary.FailedInputPaths;
             if (summary.ExitCode == 0) _previousRun = null;
@@ -1419,6 +1573,7 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
         OutcomeDestination = options.OutputDirectory;
         _failedInputPaths = [];
         RefreshFailedSelection();
+        _runFailureCategory = DiagnosticCategory.General;
         ErrorHeadline = "";
         ErrorHint = "";
         SummaryTitle = "";
@@ -1429,20 +1584,39 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
         ProgressProcessed = ProgressWritten = ProgressFailed = ProgressRate = ProgressEta = ProgressElapsed = ProgressRawBudget = "";
     }
 
+    private void RefreshDiagnosticDetails()
+    {
+        OnPropertyChanged(nameof(OutcomeCategory));
+        OnPropertyChanged(nameof(ShowRunError));
+        OnPropertyChanged(nameof(SourceFailureText));
+        OnPropertyChanged(nameof(ReviewFailureText));
+    }
+
+    private void ClearInlineDiagnostic(DiagnosticCategory category = DiagnosticCategory.General)
+    {
+        if (!HasError || FailureStep == WorkflowStep.Run) return;
+        if (category != DiagnosticCategory.General && category != _runFailureCategory) return;
+        _runFailureCategory = DiagnosticCategory.General;
+        ErrorHeadline = "";
+        ErrorHint = "";
+    }
+
     private void Fail(Exception e)
     {
         switch (e)
         {
-            case OperationCanceledException:
+            case OperationCanceledException when State == RunState.Cancelling:
                 State = RunState.Cancelled;
+                Log.Warn(L["Status.Cancelled"], DiagnosticCategory.Cancelled);
                 SummaryTitle = L["Status.Cancelled"];
                 Notify("Notification.Export.Cancelled.Title", L["Notification.Export.Cancelled.Body"]);
                 return;
 
             case UserFacingException u:
-                ErrorHeadline = u.Headline;
+                _runFailureCategory = u.Category;
                 ErrorHint = u.Hint ?? "";
-                Log.Problem(u.Headline, u.Hint);
+                ErrorHeadline = u.Headline;
+                Log.Problem(u);
                 break;
 
             default:
@@ -1565,7 +1739,7 @@ public sealed partial class ExportViewModel : ObservableObject, IDisposable
             OutputPath = OutputPath,
             Game = options.Game.ToString(),
             Mode = options.Mode.ToString(),
-            AesKeys = options.AesKeys,
+            PendingKeys = options.AesKeys,
             UsmapPath = UsmapPath ?? "",
             LastUsed = DateTime.Now
         });

@@ -118,11 +118,15 @@ public sealed partial class BlueprintViewModel
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
-            if (!_disposed) StatusText = L["Blueprint.ProjectRecovery.Cancelled"];
+            if (!_disposed)
+            {
+                StatusText = L["Blueprint.ProjectRecovery.Cancelled"];
+                Log.Warn(StatusText, DiagnosticCategory.Cancelled);
+            }
         }
         catch (Exception error)
         {
-            if (!_disposed) ShowError(error, "Blueprint.ProjectRecovery.Error");
+            if (!_disposed) ShowError(error, "Blueprint.ProjectRecovery.Error", WorkflowStep.Run);
         }
         finally
         {

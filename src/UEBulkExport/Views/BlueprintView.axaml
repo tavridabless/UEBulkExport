@@ -3,6 +3,7 @@
              xmlns:loc="using:UEBulkExport.Gui.Localization"
              xmlns:vm="using:UEBulkExport.Gui.ViewModels"
              x:Class="UEBulkExport.Gui.Views.BlueprintView"
+             x:CompileBindings="True"
              x:DataType="vm:BlueprintViewModel">
   <UserControl.Styles>
     <Style Selector="TabControl.BlueprintDetails TabItem">
@@ -10,240 +11,261 @@
       <Setter Property="Padding" Value="10,6" />
     </Style>
   </UserControl.Styles>
-  <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="12" Margin="28,24,28,18">
-    <StackPanel>
-      <TextBlock Classes="PageTitle" Text="{loc:Tr Blueprint.Title}" />
-      <TextBlock Classes="PageSubtitle" Text="{loc:Tr Blueprint.Subtitle}" />
-    </StackPanel>
+  <Grid RowDefinitions="*,Auto">
+    <ScrollViewer Grid.Row="0">
+      <Grid Width="{Binding $parent[ScrollViewer].Viewport.Width}">
+        <StackPanel Margin="28,24,28,16" Spacing="14" MaxWidth="980" HorizontalAlignment="Stretch">
+          <StackPanel>
+            <TextBlock Classes="PageTitle" Text="{loc:Tr Blueprint.Title}" />
+            <TextBlock Classes="PageSubtitle" Text="{loc:Tr Blueprint.Subtitle}" />
+          </StackPanel>
 
-    <Border Grid.Row="1" Classes="Card" Padding="14,12" IsEnabled="{Binding CanEdit}">
-      <StackPanel Spacing="8">
-        <TextBlock Classes="CardTitle" Text="{loc:Tr Blueprint.Step.Source}" />
-        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-          <TextBox Text="{Binding PaksPath}" Watermark="{loc:Tr Blueprint.Source}"
-                   AutomationProperties.Name="{loc:Tr Blueprint.Source}" AutomationProperties.AutomationId="BlueprintSource" />
-          <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFolder}" Command="{Binding BrowseFolderCommand}" />
-          <Button Grid.Column="2" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseContainerCommand}" />
-        </Grid>
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-          <TextBox Text="{Binding PackagePath}" Watermark="{loc:Tr Blueprint.Package.Optional}"
-                   ToolTip.Tip="{loc:Tr Blueprint.Package.Hint}" AutomationProperties.AutomationId="BlueprintPackage"
-                   AutomationProperties.Name="{loc:Tr Blueprint.Package}" />
-          <Button Grid.Column="1" Content="{loc:Tr Blueprint.Source.UseExport}" Command="{Binding UseExportCommand}" />
-        </Grid>
-        <TextBlock Classes="Hint" Text="{loc:Tr Blueprint.Package.Scope}" TextWrapping="Wrap"
-                   IsVisible="{Binding PackagePath, Converter={x:Static StringConverters.IsNullOrEmpty}}" />
-        <Expander Header="{loc:Tr Blueprint.Options}" IsExpanded="{Binding AdvancedOpen}">
-          <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="8">
-            <StackPanel>
-              <TextBlock Classes="Label" Text="{loc:Tr Blueprint.Engine}" />
-              <ComboBox ItemsSource="{Binding Games}" SelectedItem="{Binding Game}" MaxDropDownHeight="340"
-                        AutomationProperties.Name="{loc:Tr Blueprint.Engine}" />
-            </StackPanel>
-            <StackPanel Grid.Column="1">
-              <TextBlock Classes="Label" Text="{loc:Tr Blueprint.Aes}" />
-              <TextBox Text="{Binding AesText}" PasswordChar="●" ToolTip.Tip="{loc:Tr Blueprint.Aes.Hint}"
-                       AutomationProperties.Name="{loc:Tr Blueprint.Aes}" />
-            </StackPanel>
-            <StackPanel Grid.Row="1" Grid.ColumnSpan="2">
-              <TextBlock Classes="Label" Text="{loc:Tr Blueprint.Usmap}" />
-              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                <TextBox Text="{Binding UsmapPath}" AutomationProperties.Name="{loc:Tr Blueprint.Usmap}" />
-                <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseUsmapCommand}" />
+          <Border x:Name="SourceStepCard" Classes="Card" Padding="14,12" IsEnabled="{Binding CanEdit}">
+            <StackPanel Spacing="8">
+              <TextBlock Classes="CardTitle" Text="{loc:Tr Blueprint.Step.Source}" />
+              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                <TextBox Text="{Binding PaksPath}" Watermark="{loc:Tr Blueprint.Source}"
+                         AutomationProperties.Name="{loc:Tr Blueprint.Source}" AutomationProperties.AutomationId="BlueprintSource" />
+                <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFolder}" Command="{Binding BrowseFolderCommand}" />
+                <Button Grid.Column="2" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseContainerCommand}" />
               </Grid>
+              <TextBlock Classes="Hint" Classes.Error="{Binding SourceScanIsError}" Text="{Binding SourceScanStatus}" TextWrapping="Wrap"
+                         IsVisible="{Binding SourceScanStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              <Button Classes="Link" Content="{loc:Tr Blueprint.Source.UseExport}" Command="{Binding UseExportCommand}"
+                      HorizontalAlignment="Left" />
+              <TextBlock x:Name="SourceErrorText" Classes="Error" Text="{Binding SourceStepError}" TextWrapping="Wrap"
+                         IsVisible="{Binding SourceStepError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              <Expander Header="{loc:Tr Blueprint.Options}" IsExpanded="{Binding AdvancedOpen}">
+                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="8">
+                  <StackPanel>
+                    <TextBlock Classes="Label" Text="{loc:Tr Blueprint.Engine}" />
+                    <ComboBox ItemsSource="{Binding Games}" SelectedItem="{Binding Game}" MaxDropDownHeight="340"
+                              AutomationProperties.Name="{loc:Tr Blueprint.Engine}" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1">
+                    <TextBlock Classes="Label" Text="{loc:Tr Blueprint.Aes}" />
+                    <TextBox Text="{Binding AesText}" PasswordChar="●" ToolTip.Tip="{loc:Tr Blueprint.Aes.Hint}"
+                             AutomationProperties.Name="{loc:Tr Blueprint.Aes}" />
+                  </StackPanel>
+                  <StackPanel Grid.Row="1" Grid.ColumnSpan="2">
+                    <TextBlock Classes="Label" Text="{loc:Tr Blueprint.Usmap}" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                      <TextBox Text="{Binding UsmapPath}" AutomationProperties.Name="{loc:Tr Blueprint.Usmap}" />
+                      <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseUsmapCommand}" />
+                    </Grid>
+                  </StackPanel>
+                </Grid>
+              </Expander>
             </StackPanel>
-          </Grid>
-        </Expander>
-      </StackPanel>
-    </Border>
+          </Border>
 
-    <StackPanel Grid.Row="2" Spacing="6">
-      <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
-        <StackPanel VerticalAlignment="Center" Spacing="2">
-          <TextBlock Classes="CardTitle" Text="{loc:Tr Blueprint.Step.Coverage}" />
-          <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" IsVisible="{Binding HasReport}" />
-          <TextBlock Text="{Binding ReconstructionCoverage}" TextWrapping="Wrap" IsVisible="{Binding HasReport}" />
+          <Border x:Name="AnalysisStepCard" Classes="Card" Padding="14,12">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="CardTitle" Text="{loc:Tr Blueprint.Step.Coverage}" />
+              <TextBox Text="{Binding PackagePath}" Watermark="{loc:Tr Blueprint.Package.Optional}"
+                       IsEnabled="{Binding CanEdit}" ToolTip.Tip="{loc:Tr Blueprint.Package.Hint}"
+                       AutomationProperties.AutomationId="BlueprintPackage" AutomationProperties.Name="{loc:Tr Blueprint.Package}" />
+              <TextBlock Classes="Hint" Text="{loc:Tr Blueprint.Package.Scope}" TextWrapping="Wrap"
+                         IsVisible="{Binding PackagePath, Converter={x:Static StringConverters.IsNullOrEmpty}}" />
+              <TextBlock x:Name="AnalysisErrorText" Classes="Error" Text="{Binding AnalysisStepError}" TextWrapping="Wrap"
+                         IsVisible="{Binding AnalysisStepError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" IsVisible="{Binding HasReport}" />
+              <TextBlock Text="{Binding ReconstructionCoverage}" TextWrapping="Wrap" IsVisible="{Binding HasReport}" />
+              <TextBlock Classes="Warning" Text="{Binding CoverageWarning}" TextWrapping="Wrap"
+                         IsVisible="{Binding HasCoverageWarning}" />
+              <Button Content="{loc:Tr Blueprint.Output.Save}" Command="{Binding SaveReportCommand}"
+                      AutomationProperties.AutomationId="SaveBlueprintReport" IsVisible="{Binding HasReport}" />
+              <Border Padding="0,6,0,0" Height="440" IsVisible="{Binding HasReport}">
+                <Grid RowDefinitions="Auto,*" RowSpacing="8">
+                  <Button HorizontalAlignment="Right" Content="{loc:Tr Blueprint.Reconstruction.Save}" IsVisible="{Binding HasClasses}"
+                          Command="{Binding SaveReconstructionCommand}" ToolTip.Tip="{loc:Tr Blueprint.Reconstruction.Hint}"
+                          AutomationProperties.AutomationId="SaveBlueprintReconstruction" />
+                  <Grid Grid.Row="1" ColumnDefinitions="250,*" ColumnSpacing="12">
+                    <Grid RowDefinitions="Auto,Auto,*" RowSpacing="6">
+                      <ComboBox ItemsSource="{Binding Classes}" SelectedItem="{Binding SelectedClass}" MaxDropDownHeight="325"
+                                AutomationProperties.Name="{loc:Tr Blueprint.Class}" IsVisible="{Binding HasClasses}">
+                        <ComboBox.ItemTemplate>
+                          <DataTemplate x:DataType="vm:BlueprintClassRow">
+                            <StackPanel ToolTip.Tip="{Binding Path}">
+                              <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Text="{Binding PackagePath}" Classes="Hint" Margin="0" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                          </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                      </ComboBox>
+                      <TextBox Grid.Row="1" Text="{Binding Search}" Watermark="{loc:Tr Blueprint.Function.Search}"
+                               AutomationProperties.Name="{loc:Tr Blueprint.Function.Search}" IsVisible="{Binding HasFunctions}" />
+                      <ListBox Grid.Row="2" ItemsSource="{Binding VisibleFunctions}" SelectedItem="{Binding SelectedFunction}"
+                               AutomationProperties.Name="{loc:Tr Blueprint.Function.List}">
+                        <ListBox.ItemTemplate>
+                          <DataTemplate x:DataType="vm:BlueprintFunctionRow">
+                            <StackPanel Spacing="2">
+                              <TextBlock Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis"
+                                         ToolTip.Tip="{Binding Path}" />
+                              <TextBlock Text="{Binding ClassName}" Classes="Hint" Margin="0" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                          </DataTemplate>
+                        </ListBox.ItemTemplate>
+                      </ListBox>
+                      <TextBlock Grid.Row="2" Text="{loc:Tr Blueprint.Function.Empty}" Classes="Hint" TextWrapping="Wrap"
+                                 Margin="8" IsVisible="{Binding !HasVisibleFunctions}" />
+                    </Grid>
+
+                    <Grid Grid.Column="1" RowDefinitions="Auto,*" RowSpacing="6">
+                      <StackPanel IsVisible="{Binding HasSelectedFunction}">
+                        <TextBlock Text="{Binding SelectedFunction.Title}" Classes="CardTitle" TextTrimming="CharacterEllipsis"
+                                   ToolTip.Tip="{Binding SelectedFunction.Path}" />
+                        <TextBlock Text="{Binding SelectedFunction.Coverage}" Classes="Hint" Margin="0" TextWrapping="Wrap" />
+                      </StackPanel>
+
+                      <TabControl Grid.Row="1" Classes="BlueprintDetails" SelectedIndex="{Binding ResultTabIndex}">
+                        <TabItem Header="{loc:Tr Blueprint.Instructions}">
+                          <Grid RowDefinitions="Auto,*">
+                            <TextBlock Text="{Binding SelectedFunction.Note}" Classes="Hint" TextWrapping="Wrap" />
+                            <ListBox Grid.Row="1" ItemsSource="{Binding SelectedFunction.Instructions}"
+                                     AutomationProperties.Name="{loc:Tr Blueprint.Instructions}">
+                              <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                  <TextBlock Text="{Binding}" Classes="Mono" TextWrapping="Wrap" />
+                                </DataTemplate>
+                              </ListBox.ItemTemplate>
+                            </ListBox>
+                          </Grid>
+                        </TabItem>
+                        <TabItem Header="{loc:Tr Blueprint.Flow}">
+                          <ListBox ItemsSource="{Binding SelectedFunction.ControlFlow}"
+                                   AutomationProperties.Name="{loc:Tr Blueprint.Flow}">
+                            <ListBox.ItemTemplate>
+                              <DataTemplate>
+                                <TextBlock Text="{Binding}" Classes="Mono" TextWrapping="Wrap" />
+                              </DataTemplate>
+                            </ListBox.ItemTemplate>
+                          </ListBox>
+                        </TabItem>
+                        <TabItem Header="{loc:Tr Blueprint.Values}">
+                          <ListBox ItemsSource="{Binding DetailValues}"
+                                   AutomationProperties.Name="{loc:Tr Blueprint.Values}">
+                            <ListBox.ItemTemplate>
+                              <DataTemplate>
+                                <TextBlock Text="{Binding}" Classes="Mono" TextWrapping="Wrap" />
+                              </DataTemplate>
+                            </ListBox.ItemTemplate>
+                          </ListBox>
+                        </TabItem>
+                        <TabItem Header="{loc:Tr Blueprint.Diagnostics}">
+                          <Panel>
+                            <ListBox ItemsSource="{Binding Diagnostics}" AutomationProperties.Name="{loc:Tr Blueprint.Diagnostics}">
+                              <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                  <TextBlock Text="{Binding}" TextWrapping="Wrap" />
+                                </DataTemplate>
+                              </ListBox.ItemTemplate>
+                            </ListBox>
+                            <TextBlock Text="{loc:Tr Blueprint.Diagnostics.Empty}" Classes="Hint" Margin="8"
+                                       IsVisible="{Binding !HasDiagnostics}" />
+                          </Panel>
+                        </TabItem>
+                        <TabItem Header="{loc:Tr Blueprint.Dependencies}" AutomationProperties.AutomationId="BlueprintDependencies">
+                          <Grid RowDefinitions="Auto,Auto,*" RowSpacing="5">
+                            <WrapPanel Orientation="Horizontal">
+                              <CheckBox Content="{loc:Tr Blueprint.Dependencies.Transitive}" IsChecked="{Binding IncludeTransitiveLinks}"
+                                        AutomationProperties.AutomationId="IncludeTransitiveBlueprintLinks" Margin="0,0,8,4" />
+                              <Button Content="{loc:Tr Blueprint.Dependencies.Open}" Command="{Binding OpenDependencyCommand}"
+                                      Margin="0,0,8,4" />
+                              <Button Content="{loc:Tr Blueprint.Dependencies.Reconstruction}" IsEnabled="{Binding CanSave}"
+                                      AutomationProperties.AutomationId="SaveBlueprintPlans" Margin="0,0,0,4">
+                                <Button.Flyout>
+                                  <MenuFlyout>
+                                    <MenuItem Header="{loc:Tr Blueprint.Dependencies.Save}" Command="{Binding SaveLinkedReconstructionCommand}"
+                                              AutomationProperties.AutomationId="SaveLinkedBlueprintPlan"
+                                              ToolTip.Tip="{loc:Tr Blueprint.Dependencies.Save.Hint}" />
+                                    <MenuItem Header="{loc:Tr Blueprint.Batch.Save}" Command="{Binding SaveBatchReconstructionCommand}"
+                                              AutomationProperties.AutomationId="SaveBatchBlueprintPlan"
+                                              ToolTip.Tip="{loc:Tr Blueprint.Batch.Hint}" />
+                                  </MenuFlyout>
+                                </Button.Flyout>
+                              </Button>
+                            </WrapPanel>
+                            <TextBlock Grid.Row="1" Classes="Hint" Text="{Binding DependencySummary}" IsVisible="{Binding HasDependencyLinks}" />
+                            <ListBox Grid.Row="2" ItemsSource="{Binding DependencyLinks}" SelectedItem="{Binding SelectedDependency}"
+                                     AutomationProperties.Name="{loc:Tr Blueprint.Dependencies}">
+                              <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="vm:BlueprintDependencyRow">
+                                  <StackPanel Spacing="2" ToolTip.Tip="{Binding TargetLabel}">
+                                    <TextBlock Text="{Binding TargetLabel}" TextTrimming="CharacterEllipsis" FontWeight="Medium" />
+                                    <WrapPanel Orientation="Horizontal">
+                                      <TextBlock Text="{Binding Relation}" Classes="Hint" Margin="0,0,10,0" />
+                                      <TextBlock Text="{Binding Resolution}" Classes="Hint" Margin="0,0,10,0" />
+                                      <TextBlock Text="{loc:Tr Blueprint.Dependencies.Required}" IsVisible="{Binding Edge.IsRequiredForReconstruction}"
+                                                 Classes="Hint" Margin="0" />
+                                    </WrapPanel>
+                                    <TextBlock Text="{Binding Context}" Classes="Mono" TextTrimming="CharacterEllipsis"
+                                               ToolTip.Tip="{Binding FullContext}" />
+                                  </StackPanel>
+                                </DataTemplate>
+                              </ListBox.ItemTemplate>
+                            </ListBox>
+                            <TextBlock Grid.Row="2" Text="{loc:Tr Blueprint.Dependencies.Empty}" Classes="Hint" Margin="8"
+                                       TextWrapping="Wrap" IsVisible="{Binding !HasDependencyLinks}" />
+                          </Grid>
+                        </TabItem>
+                      </TabControl>
+                    </Grid>
+                  </Grid>
+                </Grid>
+              </Border>
+            </StackPanel>
+          </Border>
+
+          <Border x:Name="RecoveryStepCard" Classes="Card" Padding="14,12">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="CardTitle" Text="{loc:Tr Blueprint.Step.Recovery}" />
+              <WrapPanel>
+                <TextBlock Text="{loc:Tr Blueprint.ProjectRecovery.Audio}" VerticalAlignment="Center" Margin="0,0,6,4" />
+                <ComboBox ItemsSource="{Binding RecoveryAudioFormats}" SelectedItem="{Binding RecoveryAudioFormat}"
+                          IsEnabled="{Binding CanEdit}" MinWidth="95" Margin="0,0,10,4"
+                          ToolTip.Tip="{loc:Tr Blueprint.ProjectRecovery.Audio.Hint}"
+                          AutomationProperties.Name="{loc:Tr Blueprint.ProjectRecovery.Audio}" />
+                <Button Content="{loc:Tr Blueprint.ProjectRecovery.Resume}" Command="{Binding ResumeProjectCommand}"
+                        AutomationProperties.AutomationId="ResumeBlueprintProject"
+                        ToolTip.Tip="{loc:Tr Blueprint.ProjectRecovery.Resume.Hint}" Margin="0,0,0,4" />
+              </WrapPanel>
+              <TextBlock x:Name="RecoveryErrorText" Classes="Error" Text="{Binding RecoveryStepError}" TextWrapping="Wrap"
+                         IsVisible="{Binding RecoveryStepError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              <WrapPanel Orientation="Horizontal" IsVisible="{Binding HasRecoveryResult}">
+                <Button Content="{loc:Tr Blueprint.ProjectRecovery.OpenProject}" Command="{Binding OpenRecoveredProjectCommand}"
+                        IsVisible="{Binding HasRecoveredProject}" Margin="0,0,8,4" />
+                <Button Content="{loc:Tr Blueprint.ProjectRecovery.OpenCoverage}" Command="{Binding OpenRecoveryCoverageCommand}"
+                        Margin="0,0,8,4" />
+                <Button Content="{loc:Tr Blueprint.ProjectRecovery.OpenAudioErrors}" Command="{Binding OpenRecoveryAudioErrorsCommand}"
+                        IsVisible="{Binding HasRecoveryAudioErrors}" Margin="0,0,8,4" />
+                <Button Content="{loc:Tr Blueprint.ProjectRecovery.OpenFolder}" Command="{Binding OpenRecoveryFolderCommand}"
+                        Margin="0,0,0,4" />
+              </WrapPanel>
+            </StackPanel>
+          </Border>
         </StackPanel>
-        <Button Grid.Column="1" Content="{loc:Tr Blueprint.Output.Save}" Command="{Binding SaveReportCommand}"
-                AutomationProperties.AutomationId="SaveBlueprintReport" IsVisible="{Binding HasReport}" />
-        <Button Grid.Column="2" Content="{loc:Tr Common.Cancel}" Command="{Binding CancelCommand}"
-                IsVisible="{Binding CanCancel}" />
-        <Button Grid.Column="3" Content="{loc:Tr Blueprint.Run}" Classes.Primary="{Binding !CanRecoverProject}"
-                Command="{Binding AnalyzeCommand}" IsVisible="{Binding !IsBusy}"
-                AutomationProperties.AutomationId="AnalyzeBlueprint" />
       </Grid>
-      <TextBlock Classes="Warning" Text="{Binding CoverageWarning}"
-                 IsVisible="{Binding HasCoverageWarning}" Margin="0" />
-      <WrapPanel Orientation="Horizontal">
-        <TextBlock Classes="CardTitle" Text="{loc:Tr Blueprint.Step.Recovery}"
-                   VerticalAlignment="Center" Margin="0,0,12,4" />
-        <TextBlock Text="{loc:Tr Blueprint.ProjectRecovery.Audio}" VerticalAlignment="Center" Margin="0,0,6,4" />
-        <ComboBox ItemsSource="{Binding RecoveryAudioFormats}" SelectedItem="{Binding RecoveryAudioFormat}"
-                  IsEnabled="{Binding CanEdit}" MinWidth="95" Margin="0,0,10,4"
-                  ToolTip.Tip="{loc:Tr Blueprint.ProjectRecovery.Audio.Hint}"
-                  AutomationProperties.Name="{loc:Tr Blueprint.ProjectRecovery.Audio}" />
-        <Button Content="{loc:Tr Blueprint.ProjectRecovery.Run}" Classes.Primary="{Binding CanRecoverProject}"
-                Command="{Binding RecoverProjectCommand}"
-                AutomationProperties.AutomationId="RecoverBlueprintProject"
-                ToolTip.Tip="{loc:Tr Blueprint.ProjectRecovery.Hint}" Margin="0,0,8,4" />
-        <Button Content="{loc:Tr Blueprint.ProjectRecovery.Resume}" Command="{Binding ResumeProjectCommand}"
-                AutomationProperties.AutomationId="ResumeBlueprintProject"
-                ToolTip.Tip="{loc:Tr Blueprint.ProjectRecovery.Resume.Hint}" Margin="0,0,0,4" />
-      </WrapPanel>
-      <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" />
-      <WrapPanel Orientation="Horizontal" IsVisible="{Binding HasRecoveryResult}">
-        <Button Content="{loc:Tr Blueprint.ProjectRecovery.OpenProject}" Command="{Binding OpenRecoveredProjectCommand}"
-                IsVisible="{Binding HasRecoveredProject}" Margin="0,0,8,4" />
-        <Button Content="{loc:Tr Blueprint.ProjectRecovery.OpenCoverage}" Command="{Binding OpenRecoveryCoverageCommand}"
-                Margin="0,0,8,4" />
-        <Button Content="{loc:Tr Blueprint.ProjectRecovery.OpenAudioErrors}" Command="{Binding OpenRecoveryAudioErrorsCommand}"
-                IsVisible="{Binding HasRecoveryAudioErrors}" Margin="0,0,8,4" />
-        <Button Content="{loc:Tr Blueprint.ProjectRecovery.OpenFolder}" Command="{Binding OpenRecoveryFolderCommand}"
-                Margin="0,0,0,4" />
-      </WrapPanel>
-      <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}"
-                   AutomationProperties.Name="{Binding StatusText}" />
-      <TextBlock Classes="Error" Text="{Binding Error}" IsVisible="{Binding HasError}" />
-    </StackPanel>
+    </ScrollViewer>
 
-    <Border Grid.Row="3" Classes="Card" Padding="12" IsVisible="{Binding HasReport}">
-      <Grid RowDefinitions="Auto,*" RowSpacing="8">
-        <Button HorizontalAlignment="Right" Content="{loc:Tr Blueprint.Reconstruction.Save}" IsVisible="{Binding HasClasses}"
-                Command="{Binding SaveReconstructionCommand}" ToolTip.Tip="{loc:Tr Blueprint.Reconstruction.Hint}"
-                AutomationProperties.AutomationId="SaveBlueprintReconstruction" />
-        <Grid Grid.Row="1" ColumnDefinitions="250,*" ColumnSpacing="12">
-          <Grid RowDefinitions="Auto,Auto,*" RowSpacing="6">
-            <ComboBox ItemsSource="{Binding Classes}" SelectedItem="{Binding SelectedClass}" MaxDropDownHeight="325"
-                      AutomationProperties.Name="{loc:Tr Blueprint.Class}" IsVisible="{Binding HasClasses}">
-              <ComboBox.ItemTemplate>
-                <DataTemplate x:DataType="vm:BlueprintClassRow">
-                  <StackPanel ToolTip.Tip="{Binding Path}">
-                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding PackagePath}" Classes="Hint" Margin="0" TextTrimming="CharacterEllipsis" />
-                  </StackPanel>
-                </DataTemplate>
-              </ComboBox.ItemTemplate>
-            </ComboBox>
-            <TextBox Grid.Row="1" Text="{Binding Search}" Watermark="{loc:Tr Blueprint.Function.Search}"
-                     AutomationProperties.Name="{loc:Tr Blueprint.Function.Search}" IsVisible="{Binding HasFunctions}" />
-            <ListBox Grid.Row="2" ItemsSource="{Binding VisibleFunctions}" SelectedItem="{Binding SelectedFunction}"
-                     AutomationProperties.Name="{loc:Tr Blueprint.Function.List}">
-              <ListBox.ItemTemplate>
-                <DataTemplate x:DataType="vm:BlueprintFunctionRow">
-                  <StackPanel Spacing="2">
-                    <TextBlock Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis"
-                               ToolTip.Tip="{Binding Path}" />
-                    <TextBlock Text="{Binding ClassName}" Classes="Hint" Margin="0" TextTrimming="CharacterEllipsis" />
-                  </StackPanel>
-                </DataTemplate>
-              </ListBox.ItemTemplate>
-            </ListBox>
-            <TextBlock Grid.Row="2" Text="{loc:Tr Blueprint.Function.Empty}" Classes="Hint" TextWrapping="Wrap"
-                       Margin="8" IsVisible="{Binding !HasVisibleFunctions}" />
-          </Grid>
-
-          <Grid Grid.Column="1" RowDefinitions="Auto,*" RowSpacing="6">
-            <StackPanel IsVisible="{Binding HasSelectedFunction}">
-              <TextBlock Text="{Binding SelectedFunction.Title}" Classes="CardTitle" TextTrimming="CharacterEllipsis"
-                         ToolTip.Tip="{Binding SelectedFunction.Path}" />
-              <TextBlock Text="{Binding SelectedFunction.Coverage}" Classes="Hint" Margin="0" TextWrapping="Wrap" />
-            </StackPanel>
-
-            <TabControl Grid.Row="1" Classes="BlueprintDetails" SelectedIndex="{Binding ResultTabIndex}">
-              <TabItem Header="{loc:Tr Blueprint.Instructions}">
-                <Grid RowDefinitions="Auto,*">
-                  <TextBlock Text="{Binding SelectedFunction.Note}" Classes="Hint" TextWrapping="Wrap" />
-                  <ListBox Grid.Row="1" ItemsSource="{Binding SelectedFunction.Instructions}"
-                           AutomationProperties.Name="{loc:Tr Blueprint.Instructions}">
-                    <ListBox.ItemTemplate>
-                      <DataTemplate>
-                        <TextBlock Text="{Binding}" Classes="Mono" TextWrapping="Wrap" />
-                      </DataTemplate>
-                    </ListBox.ItemTemplate>
-                  </ListBox>
-                </Grid>
-              </TabItem>
-              <TabItem Header="{loc:Tr Blueprint.Flow}">
-                <ListBox ItemsSource="{Binding SelectedFunction.ControlFlow}"
-                         AutomationProperties.Name="{loc:Tr Blueprint.Flow}">
-                  <ListBox.ItemTemplate>
-                    <DataTemplate>
-                      <TextBlock Text="{Binding}" Classes="Mono" TextWrapping="Wrap" />
-                    </DataTemplate>
-                  </ListBox.ItemTemplate>
-                </ListBox>
-              </TabItem>
-              <TabItem Header="{loc:Tr Blueprint.Values}">
-                <ListBox ItemsSource="{Binding DetailValues}"
-                         AutomationProperties.Name="{loc:Tr Blueprint.Values}">
-                  <ListBox.ItemTemplate>
-                    <DataTemplate>
-                      <TextBlock Text="{Binding}" Classes="Mono" TextWrapping="Wrap" />
-                    </DataTemplate>
-                  </ListBox.ItemTemplate>
-                </ListBox>
-              </TabItem>
-              <TabItem Header="{loc:Tr Blueprint.Diagnostics}">
-                <Panel>
-                  <ListBox ItemsSource="{Binding Diagnostics}" AutomationProperties.Name="{loc:Tr Blueprint.Diagnostics}">
-                    <ListBox.ItemTemplate>
-                      <DataTemplate>
-                        <TextBlock Text="{Binding}" TextWrapping="Wrap" />
-                      </DataTemplate>
-                    </ListBox.ItemTemplate>
-                  </ListBox>
-                  <TextBlock Text="{loc:Tr Blueprint.Diagnostics.Empty}" Classes="Hint" Margin="8"
-                             IsVisible="{Binding !HasDiagnostics}" />
-                </Panel>
-              </TabItem>
-              <TabItem Header="{loc:Tr Blueprint.Dependencies}" AutomationProperties.AutomationId="BlueprintDependencies">
-                <Grid RowDefinitions="Auto,Auto,*" RowSpacing="5">
-                  <WrapPanel Orientation="Horizontal">
-                    <CheckBox Content="{loc:Tr Blueprint.Dependencies.Transitive}" IsChecked="{Binding IncludeTransitiveLinks}"
-                              AutomationProperties.AutomationId="IncludeTransitiveBlueprintLinks" Margin="0,0,8,4" />
-                    <Button Content="{loc:Tr Blueprint.Dependencies.Open}" Command="{Binding OpenDependencyCommand}"
-                            Margin="0,0,8,4" />
-                    <Button Content="{loc:Tr Blueprint.Dependencies.Reconstruction}" IsEnabled="{Binding CanSave}"
-                            AutomationProperties.AutomationId="SaveBlueprintPlans" Margin="0,0,0,4">
-                      <Button.Flyout>
-                        <MenuFlyout>
-                          <MenuItem Header="{loc:Tr Blueprint.Dependencies.Save}" Command="{Binding SaveLinkedReconstructionCommand}"
-                                    AutomationProperties.AutomationId="SaveLinkedBlueprintPlan"
-                                    ToolTip.Tip="{loc:Tr Blueprint.Dependencies.Save.Hint}" />
-                          <MenuItem Header="{loc:Tr Blueprint.Batch.Save}" Command="{Binding SaveBatchReconstructionCommand}"
-                                    AutomationProperties.AutomationId="SaveBatchBlueprintPlan"
-                                    ToolTip.Tip="{loc:Tr Blueprint.Batch.Hint}" />
-                        </MenuFlyout>
-                      </Button.Flyout>
-                    </Button>
-                  </WrapPanel>
-                  <TextBlock Grid.Row="1" Classes="Hint" Text="{Binding DependencySummary}" IsVisible="{Binding HasDependencyLinks}" />
-                  <ListBox Grid.Row="2" ItemsSource="{Binding DependencyLinks}" SelectedItem="{Binding SelectedDependency}"
-                           AutomationProperties.Name="{loc:Tr Blueprint.Dependencies}">
-                    <ListBox.ItemTemplate>
-                      <DataTemplate x:DataType="vm:BlueprintDependencyRow">
-                        <StackPanel Spacing="2" ToolTip.Tip="{Binding TargetLabel}">
-                          <TextBlock Text="{Binding TargetLabel}" TextTrimming="CharacterEllipsis" FontWeight="Medium" />
-                          <WrapPanel Orientation="Horizontal">
-                            <TextBlock Text="{Binding Relation}" Classes="Hint" Margin="0,0,10,0" />
-                            <TextBlock Text="{Binding Resolution}" Classes="Hint" Margin="0,0,10,0" />
-                            <TextBlock Text="{loc:Tr Blueprint.Dependencies.Required}" IsVisible="{Binding Edge.IsRequiredForReconstruction}"
-                                       Classes="Hint" Margin="0" />
-                          </WrapPanel>
-                          <TextBlock Text="{Binding Context}" Classes="Mono" TextTrimming="CharacterEllipsis"
-                                     ToolTip.Tip="{Binding FullContext}" />
-                        </StackPanel>
-                      </DataTemplate>
-                    </ListBox.ItemTemplate>
-                  </ListBox>
-                  <TextBlock Grid.Row="2" Text="{loc:Tr Blueprint.Dependencies.Empty}" Classes="Hint" Margin="8"
-                             TextWrapping="Wrap" IsVisible="{Binding !HasDependencyLinks}" />
-                </Grid>
-              </TabItem>
-            </TabControl>
-          </Grid>
-        </Grid>
-      </Grid>
+    <Border Grid.Row="1" Background="{DynamicResource Brush.Card}"
+            BorderBrush="{DynamicResource Brush.CardBorder}" BorderThickness="0,1,0,0" Padding="28,14">
+      <StackPanel Spacing="8">
+        <TextBlock Classes="Status" Text="{Binding StatusText}" TextWrapping="Wrap" />
+        <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}"
+                     AutomationProperties.Name="{Binding StatusText}" />
+        <WrapPanel HorizontalAlignment="Right">
+          <Button Classes="Danger" Content="{loc:Tr Common.Cancel}" Command="{Binding CancelCommand}"
+                  IsVisible="{Binding CanCancel}" Margin="0,0,8,4" />
+          <Button Content="{loc:Tr Blueprint.Run}" Classes.Primary="{Binding !CanRecoverProject}"
+                  Command="{Binding AnalyzeCommand}" IsVisible="{Binding !IsBusy}"
+                  AutomationProperties.AutomationId="AnalyzeBlueprint" Margin="0,0,8,4" />
+          <Button Content="{loc:Tr Blueprint.ProjectRecovery.Run}" Classes="Primary"
+                  Command="{Binding RecoverProjectCommand}" IsVisible="{Binding CanRecoverProject}"
+                  AutomationProperties.AutomationId="RecoverBlueprintProject"
+                  ToolTip.Tip="{loc:Tr Blueprint.ProjectRecovery.Hint}" Margin="0,0,0,4" />
+        </WrapPanel>
+      </StackPanel>
     </Border>
   </Grid>
 </UserControl>

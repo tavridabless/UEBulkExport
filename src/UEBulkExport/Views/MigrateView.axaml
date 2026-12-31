@@ -4,7 +4,14 @@
              xmlns:loc="using:UEBulkExport.Gui.Localization"
              xmlns:views="using:UEBulkExport.Gui.Views"
              x:Class="UEBulkExport.Gui.Views.MigrateView"
+             x:CompileBindings="True"
              x:DataType="vm:MigrateViewModel">
+  <UserControl.Resources>
+    <DataTemplate x:Key="StepDiagnosticTemplate" x:DataType="vm:MigrationDiagnosticViewModel">
+      <TextBlock Classes.Error="{Binding IsError}" Classes.Warning="{Binding !IsError}"
+                 Text="{Binding Text}" TextWrapping="Wrap" Margin="0,3" />
+    </DataTemplate>
+  </UserControl.Resources>
 
   <!--
     Rebuilding a cooked dump inside another Unreal project is a workflow of its own: a different
@@ -33,10 +40,10 @@
         </Border>
 
         <!-- Source dump -->
-        <Border Classes="Card">
+        <Border x:Name="SourceStepCard" Classes="Card">
           <StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,10">
-              <TextBlock Classes="CardTitle" Text="{loc:Tr Migrate.Source.Title}" />
+              <TextBlock Classes="CardTitle" Text="{loc:Tr Migrate.Step.Source}" />
               <Border Classes="Help" ToolTip.Tip="{loc:Tr Migrate.Source.Help}"><TextBlock /></Border>
             </StackPanel>
             <Grid ColumnDefinitions="*,Auto,200" ColumnSpacing="8" IsEnabled="{Binding CanEditInputs}">
@@ -46,14 +53,19 @@
               <ComboBox Grid.Column="2" ItemsSource="{Binding SourceVersions}" SelectedItem="{Binding SourceVersion}"
                         ToolTip.Tip="{loc:Tr Migrate.SourceVersion.Hint}" MaxDropDownHeight="360" />
             </Grid>
-            <TextBlock Classes="Hint" Text="{loc:Tr Migrate.Source.Hint}" />
+            <TextBlock Classes="Hint" Text="{loc:Tr Migrate.Source.Hint}" TextWrapping="Wrap" />
+            <TextBlock Classes="Error" Text="{Binding SourceStepError}" TextWrapping="Wrap"
+                       IsVisible="{Binding SourceStepError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <TextBlock Classes="Error" Text="{Binding SourceFailureText}" TextWrapping="Wrap"
+                       IsVisible="{Binding SourceFailureText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <ItemsControl ItemsSource="{Binding SourceDiagnostics}" ItemTemplate="{StaticResource StepDiagnosticTemplate}" />
           </StackPanel>
         </Border>
 
         <!-- Target project -->
-        <Border Classes="Card">
+        <Border x:Name="TargetStepCard" Classes="Card">
           <StackPanel>
-            <TextBlock Classes="CardTitle" Text="{loc:Tr Migrate.Target.Title}" Margin="0,0,0,10" />
+            <TextBlock Classes="CardTitle" Text="{loc:Tr Migrate.Step.Target}" Margin="0,0,0,10" />
             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" IsEnabled="{Binding CanEditInputs}">
               <TextBox x:Name="ProjectPathBox" Grid.Column="0" Text="{Binding TargetProjectPath}" Watermark="D:\Projects\MyProject\MyProject.uproject"
                        AutomationProperties.Name="{loc:Tr Migrate.Target.Title}" />
@@ -86,50 +98,63 @@
               </StackPanel>
             </Grid>
             <TextBlock Classes="Warning" Text="{Binding OverwriteWarning}" IsVisible="{Binding OverwriteWarningVisible}" />
-            <TextBlock Classes="Hint" Text="{loc:Tr Migrate.Overwrite.Hint}" IsVisible="{Binding !OverwriteWarningVisible}" />
+            <TextBlock Classes="Hint" Text="{loc:Tr Migrate.Overwrite.Hint}" IsVisible="{Binding !OverwriteWarningVisible}" TextWrapping="Wrap" />
+            <TextBlock Classes="Error" Text="{Binding TargetStepError}" TextWrapping="Wrap"
+                       IsVisible="{Binding TargetStepError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <ItemsControl ItemsSource="{Binding TargetDiagnostics}" ItemTemplate="{StaticResource StepDiagnosticTemplate}" />
           </StackPanel>
         </Border>
 
         <!-- Tools: found automatically, so collapsed with their state until something is missing -->
-        <Expander IsExpanded="{Binding ToolsExpanded}">
-          <Expander.Header>
-            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14" Margin="4,2">
-              <TextBlock Grid.Column="0" Classes="CardTitle" FontSize="15" Text="{loc:Tr Migrate.Tools.Title}" VerticalAlignment="Center" />
-              <TextBlock Grid.Column="1" Classes="SectionState" Text="{Binding ToolsSummary}"
-                         Classes.Attention="{Binding ToolsMissing}" HorizontalAlignment="Right" />
-            </Grid>
-          </Expander.Header>
-          <StackPanel Margin="4,6,4,4" IsEnabled="{Binding CanEditInputs}">
-            <TextBlock Classes="Hint" Text="{loc:Tr Migrate.Tools.Hint}" Margin="0,0,0,4" />
+        <Border x:Name="RunStepCard" Classes="Card">
+          <StackPanel Spacing="6">
+            <TextBlock Classes="CardTitle" Text="{loc:Tr Migrate.Step.Tools}" />
+            <Expander IsExpanded="{Binding ToolsExpanded}">
+              <Expander.Header>
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14" Margin="4,2">
+                  <TextBlock Grid.Column="0" Classes="CardTitle" FontSize="15" Text="{loc:Tr Migrate.Tools.Title}" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="1" Classes="SectionState" Text="{Binding ToolsSummary}"
+                             Classes.Attention="{Binding ToolsMissing}" HorizontalAlignment="Right" />
+                </Grid>
+              </Expander.Header>
+              <StackPanel Margin="4,6,4,4" IsEnabled="{Binding CanEditInputs}">
+                <TextBlock Classes="Hint" Text="{loc:Tr Migrate.Tools.Hint}" Margin="0,0,0,4" />
 
-            <TextBlock Classes="Label" Text="{loc:Tr Migrate.UModel.Label}" IsVisible="{Binding !IsUE5Source}" />
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding !IsUE5Source}">
-              <TextBox x:Name="UModelBox" Grid.Column="0" Text="{Binding UModelPath}" Watermark="D:\Tools\umodel\umodel_64.exe" />
-              <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseUModelCommand}" />
-            </Grid>
-            <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,6,0,0" IsVisible="{Binding ShowUModelHelp}">
-              <TextBlock Classes="Hint" Margin="0" Text="{loc:Tr Migrate.UModel.Missing}" VerticalAlignment="Center" />
-              <Button Classes="Link" Content="{loc:Tr Migrate.UModel.Get}" Command="{Binding OpenUEViewerSiteCommand}"
-                      FontSize="12" VerticalAlignment="Center" />
-            </StackPanel>
+                <TextBlock Classes="Label" Text="{loc:Tr Migrate.UModel.Label}" IsVisible="{Binding !IsUE5Source}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding !IsUE5Source}">
+                  <TextBox x:Name="UModelBox" Grid.Column="0" Text="{Binding UModelPath}" Watermark="D:\Tools\umodel\umodel_64.exe" />
+                  <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseUModelCommand}" />
+                </Grid>
+                <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,6,0,0" IsVisible="{Binding ShowUModelHelp}">
+                  <TextBlock Classes="Hint" Margin="0" Text="{loc:Tr Migrate.UModel.Missing}" VerticalAlignment="Center" />
+                  <Button Classes="Link" Content="{loc:Tr Migrate.UModel.Get}" Command="{Binding OpenUEViewerSiteCommand}"
+                          FontSize="12" VerticalAlignment="Center" />
+                </StackPanel>
 
-            <StackPanel IsVisible="{Binding IsUE5Source}">
-              <TextBlock Classes="Label" Text="{loc:Tr Migrate.Mappings.Label}" />
-              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                <TextBox x:Name="MappingsBox" Grid.Column="0" Text="{Binding MappingsPath}" Watermark="D:\Mappings\MyGame.usmap" />
-                <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseMappingsCommand}" />
-              </Grid>
-              <TextBlock Classes="Hint" Text="{loc:Tr Migrate.Mappings.Hint}" />
-            </StackPanel>
+                <StackPanel IsVisible="{Binding IsUE5Source}">
+                  <TextBlock Classes="Label" Text="{loc:Tr Migrate.Mappings.Label}" />
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBox x:Name="MappingsBox" Grid.Column="0" Text="{Binding MappingsPath}" Watermark="D:\Mappings\MyGame.usmap" />
+                    <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseMappingsCommand}" />
+                  </Grid>
+                  <TextBlock Classes="Hint" Text="{loc:Tr Migrate.Mappings.Hint}" />
+                </StackPanel>
 
-            <TextBlock Classes="Label" Text="{loc:Tr Migrate.Editor.Label}" />
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-              <TextBox x:Name="EditorBox" Grid.Column="0" Text="{Binding UnrealEditorPath}" Watermark="C:\Program Files\Epic Games\UE_5.x\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" />
-              <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseUnrealEditorCommand}" />
-            </Grid>
-            <TextBlock Classes="Hint" Text="{loc:Tr Migrate.Editor.Hint}" />
+                <TextBlock Classes="Label" Text="{loc:Tr Migrate.Editor.Label}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <TextBox x:Name="EditorBox" Grid.Column="0" Text="{Binding UnrealEditorPath}" Watermark="C:\Program Files\Epic Games\UE_5.x\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" />
+                  <Button Grid.Column="1" Content="{loc:Tr Common.BrowseFile}" Command="{Binding BrowseUnrealEditorCommand}" />
+                </Grid>
+                <TextBlock Classes="Hint" Text="{loc:Tr Migrate.Editor.Hint}" />
+              </StackPanel>
+            </Expander>
+            <TextBlock Classes="Error" Text="{Binding ToolsStepError}" TextWrapping="Wrap"
+                       IsVisible="{Binding ToolsStepError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <TextBlock Classes="Error" Text="{Binding ToolsFailureText}" TextWrapping="Wrap"
+                       IsVisible="{Binding ToolsFailureText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <ItemsControl ItemsSource="{Binding RunDiagnostics}" ItemTemplate="{StaticResource StepDiagnosticTemplate}" />
           </StackPanel>
-        </Expander>
+        </Border>
 
         <Border x:Name="PreflightCard" Classes="Card" IsVisible="{Binding HasPreflight}">
           <StackPanel Spacing="10">
@@ -142,14 +167,6 @@
                     <TextBlock Classes="Muted" Text="{Binding Label}" TextWrapping="Wrap" />
                     <TextBlock Grid.Column="1" Text="{Binding Value}" FontWeight="SemiBold" TextWrapping="Wrap" />
                   </Grid>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-            <ItemsControl ItemsSource="{Binding PreflightDiagnostics}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:MigrationDiagnosticViewModel">
-                  <TextBlock Classes.Error="{Binding IsError}" Classes.Warning="{Binding !IsError}"
-                             Text="{Binding Text}" TextWrapping="Wrap" Margin="0,3" />
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
@@ -166,14 +183,14 @@
         <!-- Outcome, including a UE Viewer failure waiting for a decision -->
         <Border x:Name="OutcomeCard" Classes="Card" IsVisible="{Binding HasOutcome}">
           <StackPanel Spacing="6">
-            <StackPanel IsVisible="{Binding HasError}" Spacing="6">
+            <TextBlock Classes="Status" Text="{loc:Tr Migrate.Stage.Cancelled}" TextWrapping="Wrap"
+                       IsVisible="{Binding WasCancelled}" />
+            <StackPanel IsVisible="{Binding ShowRunError}" Spacing="6">
               <TextBlock Text="{Binding ErrorHeadline}" Classes="Error" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap" />
               <TextBlock Text="{Binding ErrorHint}" Classes="Mono" TextWrapping="Wrap"
                          IsVisible="{Binding ErrorHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-              <StackPanel Spacing="6" IsVisible="{Binding HasPendingIssue}">
-                <Button Classes="Primary" Content="{loc:Tr Migrate.Error.Continue}" Command="{Binding ContinueCommand}" />
-                <TextBlock Classes="Hint" TextWrapping="Wrap" Text="{loc:Tr Migrate.Error.ContinueHint}" />
-              </StackPanel>
+              <TextBlock Classes="Hint" TextWrapping="Wrap" Text="{loc:Tr Migrate.Error.ContinueHint}"
+                         IsVisible="{Binding HasPendingIssue}" />
             </StackPanel>
             <TextBlock Classes="CardTitle" Classes.OutcomeWarning="{Binding OutcomeWarning}"
                        Text="{Binding SummaryTitle}" TextWrapping="Wrap" IsVisible="{Binding HasSummary}" />
@@ -227,8 +244,8 @@
             <TextBlock Classes="Status" Text="{Binding ReadinessText}" TextWrapping="Wrap"
                        IsVisible="{Binding !HasReadinessField}" />
             <Button Classes="Link" Command="{Binding FocusReadinessFieldCommand}" IsVisible="{Binding HasReadinessField}"
-                    AutomationProperties.Name="{Binding ReadinessText}">
-              <TextBlock Text="{Binding ReadinessText}" TextWrapping="Wrap" />
+                    AutomationProperties.Name="{Binding ReadinessText}" ToolTip.Tip="{Binding ReadinessText}">
+              <TextBlock Text="{loc:Tr Workflow.GoToIssue}" TextWrapping="Wrap" />
             </Button>
           </Panel>
         </Grid>
@@ -250,8 +267,10 @@
                   IsVisible="{Binding CanCancel}" Margin="0,0,8,0" />
           <Button Content="{loc:Tr Migrate.Preflight.Check}" Command="{Binding PreviewCommand}"
                   ToolTip.Tip="{loc:Tr Migrate.Preflight.ReadOnly}" Margin="0,0,8,0" />
-          <Button Classes.Primary="{Binding CanStart}" Content="{loc:Tr Migrate.Start}"
-                  Command="{Binding StartCommand}" IsVisible="{Binding !HasPendingIssue}" />
+          <Button Classes="Primary" Content="{loc:Tr Migrate.Start}"
+                  Command="{Binding StartCommand}" IsVisible="{Binding !HasPendingIssue}" Margin="0,0,0,4" />
+          <Button Classes="Primary" Content="{loc:Tr Migrate.Error.Continue}" Command="{Binding ContinueCommand}"
+                  IsVisible="{Binding HasPendingIssue}" Margin="0,0,0,4" />
         </WrapPanel>
       </Grid>
     </Border>

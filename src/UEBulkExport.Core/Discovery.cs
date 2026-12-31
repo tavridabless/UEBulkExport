@@ -18,12 +18,17 @@ public static class Discovery
     /// </summary>
     public static string ResolvePaksDirectory(string input)
     {
-        var path = Path.GetFullPath(input.Trim().Trim('"'));
+        string path;
+        try { path = Path.GetFullPath(input.Trim().Trim('"')); }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new UserFacingException(DiagnosticCategory.Source, "The container path is invalid.", error.Message);
+        }
 
         if (File.Exists(path))
         {
             if (!ContainerExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
-                throw new UserFacingException(
+                throw new UserFacingException(DiagnosticCategory.Source,
                     $"'{path}' is not an Unreal container.",
                     "Pass the folder holding the .utoc/.ucas/.pak files, or one of those files.");
 
@@ -31,7 +36,7 @@ public static class Discovery
         }
 
         if (!Directory.Exists(path))
-            throw new UserFacingException(
+            throw new UserFacingException(DiagnosticCategory.Source,
                 $"Path not found: {path}",
                 "Pass the folder holding the .utoc/.ucas/.pak files, the game's root folder, or a .utoc file.");
 
@@ -42,10 +47,10 @@ public static class Discovery
         return found.Count switch
         {
             1 => found[0],
-            0 => throw new UserFacingException(
+            0 => throw new UserFacingException(DiagnosticCategory.Source,
                 $"No .utoc, .ucas or .pak files were found under {path}.",
                 "Unreal games keep them in <Game>/Content/Paks. Point --paks at that folder."),
-            _ => throw new UserFacingException(
+            _ => throw new UserFacingException(DiagnosticCategory.Source,
                 $"Several container folders were found under {path}:",
                 string.Join(Environment.NewLine, found.Select(d => "  " + d)) +
                 Environment.NewLine + "Pass the one you want with --paks.")
@@ -82,7 +87,7 @@ public static class Discovery
             0 => null,
             // Several mappings files usually means several game versions side by side. Guessing
             // would silently produce garbage, so make the user choose.
-            _ => throw new UserFacingException(
+            _ => throw new UserFacingException(DiagnosticCategory.Mappings,
                 "Found more than one .usmap file, so it is not clear which one to use:",
                 string.Join(Environment.NewLine, unique.Select(p => "  " + p)) +
                 Environment.NewLine + "Pick one with --usmap.")
@@ -100,7 +105,7 @@ public static class Discovery
         }
         catch (UnauthorizedAccessException)
         {
-            throw new UserFacingException(
+            throw new UserFacingException(DiagnosticCategory.Source,
                 $"Cannot inspect the container folder: {directory}",
                 "Check that the current user has permission to read it.");
         }

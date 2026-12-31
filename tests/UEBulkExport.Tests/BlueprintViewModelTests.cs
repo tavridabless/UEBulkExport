@@ -40,35 +40,6 @@ public sealed class BlueprintViewModelTests
     }
 
     [Fact]
-    public void Initial_source_is_a_snapshot_for_a_pristine_blueprint_form()
-    {
-        var source = new Options
-        {
-            PaksDirectory = "First",
-            Game = OtherProfile.Value,
-            SelectedPaths = new HashSet<string> { "Game/Blueprints/BP_Example.uasset" }
-        };
-        using var initial = new BlueprintViewModel([DefaultProfile, OtherProfile], () => source);
-        using var edited = new BlueprintViewModel([DefaultProfile, OtherProfile], () => source);
-        edited.UsmapPath = "manual.usmap";
-
-        initial.TryUseInitialExportSource();
-        edited.TryUseInitialExportSource();
-
-        Assert.Equal("First", initial.PaksPath);
-        Assert.Equal(OtherProfile, initial.Game);
-        Assert.Empty(initial.PackagePath);
-        Assert.Empty(edited.PaksPath);
-        Assert.Equal("manual.usmap", edited.UsmapPath);
-
-        source.PaksDirectory = "Second";
-        initial.TryUseInitialExportSource();
-        Assert.Equal("First", initial.PaksPath);
-        initial.UseExportSource();
-        Assert.Equal("Second", initial.PaksPath);
-    }
-
-    [Fact]
     public void New_source_clears_a_previous_exact_package_target()
     {
         using var model = new BlueprintViewModel([DefaultProfile], () => new Options());
@@ -90,6 +61,44 @@ public sealed class BlueprintViewModelTests
         model.PackagePath = "Game/Blueprints/BP_Example.uexp";
 
         Assert.Throws<UserFacingException>(() => model.BuildOptions());
+        Assert.False(model.CanAnalyze);
+        Assert.NotEmpty(model.AnalysisStepError);
+        Assert.Empty(model.SourceStepError);
+        Assert.Empty(model.RecoveryStepError);
+        model.PackagePath = "";
+        Assert.True(model.CanAnalyze);
+        Assert.Empty(model.AnalysisStepError);
+    }
+
+    [Fact]
+    public async Task Analysis_failure_with_a_valid_source_is_reported_at_the_analysis_step()
+    {
+        using var temp = new TempDir();
+        using var model = new BlueprintViewModel([DefaultProfile], () => new Options(),
+            (_, _) => throw new UserFacingException("Fixture analysis failure")) { PaksPath = temp.Path };
+
+        await model.AnalyzeCommand.ExecuteAsync(null);
+
+        Assert.Equal("Fixture analysis failure", model.AnalysisStepError);
+        Assert.Empty(model.SourceStepError);
+        Assert.Empty(model.RecoveryStepError);
+        Assert.True(model.CanAnalyze);
+    }
+
+    [Fact]
+    public async Task Failure_to_open_a_source_is_reported_at_the_source_step()
+    {
+        using var temp = new TempDir();
+        using var model = new BlueprintViewModel([DefaultProfile], () => new Options())
+        {
+            PaksPath = Path.Combine(temp.Path, "missing-source")
+        };
+
+        await model.AnalyzeCommand.ExecuteAsync(null);
+
+        Assert.NotEmpty(model.SourceStepError);
+        Assert.Empty(model.AnalysisStepError);
+        Assert.Empty(model.RecoveryStepError);
     }
 
     [Fact]

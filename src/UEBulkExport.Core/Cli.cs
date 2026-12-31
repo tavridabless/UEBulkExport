@@ -123,29 +123,29 @@ public static class Cli
                 "Use 0 to disable the raw source-byte budget.");
 
         if (string.IsNullOrWhiteSpace(o.PaksDirectory))
-            throw new UserFacingException("--paks is required.",
+            throw new UserFacingException(DiagnosticCategory.Source, "--paks is required.",
                 "Point it at the game's Paks folder, at the game's root, or at a single .utoc file.");
 
         if (string.IsNullOrWhiteSpace(o.OutputDirectory) && o.Mode != ExportMode.List)
             throw new UserFacingException("--out is required.", "It is the folder the export is written into.");
 
         if (o.UsmapPath is not null && !File.Exists(o.UsmapPath))
-            throw new UserFacingException($"Mappings file not found: {o.UsmapPath}");
+            throw new UserFacingException(DiagnosticCategory.Mappings, $"Mappings file not found: {o.UsmapPath}");
 
         if (o.VgmStreamPath is not null && !File.Exists(o.VgmStreamPath))
-            throw new UserFacingException($"vgmstream not found: {o.VgmStreamPath}");
+            throw new UserFacingException(DiagnosticCategory.Tool, $"vgmstream not found: {o.VgmStreamPath}");
 
         if (o.FFmpegPath is not null && !File.Exists(o.FFmpegPath))
-            throw new UserFacingException($"FFmpeg not found: {o.FFmpegPath}");
+            throw new UserFacingException(DiagnosticCategory.Tool, $"FFmpeg not found: {o.FFmpegPath}");
 
         if (o.CriHcaKeyPath is not null)
             _ = CriHcaKeyFile.Read(o.CriHcaKeyPath);
 
         if (o.RadAudioDecoderPath is not null && !File.Exists(o.RadAudioDecoderPath))
-            throw new UserFacingException($"RAD Audio decoder not found: {o.RadAudioDecoderPath}");
+            throw new UserFacingException(DiagnosticCategory.Tool, $"RAD Audio decoder not found: {o.RadAudioDecoderPath}");
 
         if (o.RetocPath is not null && !File.Exists(o.RetocPath))
-            throw new UserFacingException($"retoc not found: {o.RetocPath}");
+            throw new UserFacingException(DiagnosticCategory.Tool, $"retoc not found: {o.RetocPath}");
 
         if (o.SelectedPaths is null && o.PathsFile is not null && !File.Exists(o.PathsFile))
             throw new UserFacingException($"Paths file not found: {o.PathsFile}");
@@ -235,14 +235,27 @@ public static class Cli
         var (guid, key) = SplitAesKey(raw);
 
         if (!HexKey.IsMatch(key))
-            throw new UserFacingException(
+            throw new UserFacingException(DiagnosticCategory.Source,
                 "The supplied value is not a valid AES key.",
                 "Expected 64 hexadecimal characters, usually written as 0x0123...CDEF, optionally as <guid>:0x....");
 
         if (guid is not null && !Guid.TryParse(guid, out _))
-            throw new UserFacingException(
+            throw new UserFacingException(DiagnosticCategory.Source,
                 "The supplied value is not a valid container GUID followed by a key.",
                 "The form is <guid>:0x<64 hex chars>, for example 00000000-0000-0000-0000-000000000000:0x....");
+    }
+
+    internal static bool AreAesKeysValid(IEnumerable<string> keys)
+    {
+        try
+        {
+            foreach (var key in keys) ValidateAesKey(key);
+            return true;
+        }
+        catch (UserFacingException)
+        {
+            return false;
+        }
     }
 
     // ------------------------------------------------------------------ options -> arguments

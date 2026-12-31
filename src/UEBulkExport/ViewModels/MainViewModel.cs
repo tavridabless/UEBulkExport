@@ -87,7 +87,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     partial void OnSelectedPageChanged(NavItem value)
     {
         RefreshBackgroundOperation();
-        if (value.Key == "blueprint" && Export.HasCurrentIndex) Blueprint.TryUseInitialExportSource();
     }
 
     private void RefreshBackgroundOperation()
@@ -128,7 +127,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Blueprint = new BlueprintViewModel(Export);
         Log = new LogViewModel(App.LogSink);
         Plugins = new PluginsViewModel(settings);
-        Settings = new SettingsViewModel(settings, notifications);
+        Settings = new SettingsViewModel(settings, notifications)
+        {
+            ToolchainOptions = Export.ToToolchainOptions,
+            ConversionToolPaths = () => (Migrate.UModelPath, Migrate.TargetProjectPath, Migrate.UnrealEditorPath)
+        };
         var pages = new List<NavItem>
         {
             new("export", "Nav.Export", Icons.Export),
@@ -146,8 +149,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Pages = pages;
         _selectedPage = Pages[0];
 
-        Export.Scanned += Browser.Load;
-        Export.SourceChanged += Browser.Clear;
         Export.NotificationRequested += notification =>
         {
             if (AppSettings.NotificationsEnabled) notifications.Show(notification);
@@ -183,12 +184,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             switch (e.PropertyName)
             {
-                case nameof(ExportViewModel.PaksPath):
-                    Blueprint.RefreshExportSourceAvailability();
-                    break;
-                case nameof(ExportViewModel.HasCurrentIndex):
-                    if (SelectedPage.Key == "blueprint" && Export.HasCurrentIndex) Blueprint.TryUseInitialExportSource();
-                    break;
                 case nameof(ExportViewModel.StatusText):
                 case nameof(ExportViewModel.State):
                     RefreshBackgroundOperation();
@@ -278,6 +273,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Compare.Dispose();
         Blueprint.Dispose();
         Log.Dispose();
+        Settings.CheckToolsCommand.Cancel();
         Plugins.Dispose();
     }
 }

@@ -139,7 +139,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     private bool _cachedScopeIncludesSubfolders;
     private bool _scopeDirty = true;
     private bool _changingSort;
-    private long _loadedScanGeneration;
+    private ScanResult? _loadedIndex;
     private ExportViewModel? _export;
 
     public ObservableCollection<FolderNode> Roots { get; } = [];
@@ -185,11 +185,19 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
         set
         {
             if (ReferenceEquals(_export, value)) return;
-            if (_export is not null) _export.PropertyChanged -= OnExportPropertyChanged;
+            if (_export is not null)
+            {
+                _export.PropertyChanged -= OnExportPropertyChanged;
+                _export.ActiveGame.Changed -= OnActiveGameChanged;
+            }
             _export = value;
-            if (_export is not null) _export.PropertyChanged += OnExportPropertyChanged;
+            if (_export is not null)
+            {
+                _export.PropertyChanged += OnExportPropertyChanged;
+                _export.ActiveGame.Changed += OnActiveGameChanged;
+            }
             OnPropertyChanged(nameof(Export));
-            RefreshSourceState();
+            OnActiveGameChanged();
         }
     }
 
@@ -198,7 +206,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     internal event Action<ExportField>? SourceRequested;
 
     public bool HasCurrentData => HasData &&
-        (Export is null || Export.HasCurrentIndex && _loadedScanGeneration == Export.ScanGeneration);
+        (Export is null || ReferenceEquals(_loadedIndex, Export.ActiveGame.Index));
     public bool HasCurrentEntries => HasCurrentData && _all.Count > 0;
     public bool CanReviewExport => HasCurrentEntries && Export?.CanRun != false && ExportPathCount > 0;
     public bool CanFixAes => HasCurrentData && Containers.Any(c => c.IsLocked);
@@ -275,7 +283,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     public void Load(ScanResult scan)
     {
         Clear();
-        _loadedScanGeneration = Export?.ScanGeneration ?? 0;
+        _loadedIndex = scan;
         _all = scan.Files;
 
         foreach (var c in scan.Containers.OrderBy(c => c.IsLocked).ThenBy(c => c.Name))
@@ -297,6 +305,17 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     }
 
     partial void OnHasDataChanged(bool value) => RefreshSourceState();
+
+    private void OnActiveGameChanged()
+    {
+        if (Export?.ActiveGame.Index is { } index)
+        {
+            if (!ReferenceEquals(_loadedIndex, index)) Load(index);
+        }
+        else if (_loadedIndex is not null) Clear();
+
+        RefreshSourceState();
+    }
 
     private void OnExportPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
@@ -324,6 +343,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
 
     public void Clear()
     {
+        _loadedIndex = null;
         Roots.Clear();
         Rows.Clear();
         Breadcrumb.Clear();

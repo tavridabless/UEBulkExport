@@ -11,10 +11,10 @@ internal static class BlueprintEditorRestore
         CancellationToken ct, string? meshMap = null, string? meshImports = null)
     {
         if (!OperatingSystem.IsWindows())
-            throw new UserFacingException("Blueprint restoration through Unreal Editor currently supports Windows.");
+            throw new UserFacingException(DiagnosticCategory.Tool, "Blueprint restoration through Unreal Editor currently supports Windows.");
         ct.ThrowIfCancellationRequested();
         plan = ExistingPath(plan, "Blueprint reconstruction plan");
-        editor = ExistingPath(editor, "Unreal Editor executable");
+        editor = ExistingPath(editor, "Unreal Editor executable", DiagnosticCategory.Tool);
         project = ExistingPath(project, "Target .uproject");
         if (meshMap is not null) meshMap = ExistingPath(meshMap, "Blueprint mesh map");
         if (meshImports is not null) meshImports = ExistingPath(meshImports, "Blueprint mesh import manifest");
@@ -22,7 +22,7 @@ internal static class BlueprintEditorRestore
             throw new UserFacingException("Choose a target .uproject file.");
 
         using var adapter = typeof(BlueprintEditorRestore).Assembly.GetManifestResourceStream("UEBulkExport.ImportBlueprint")
-            ?? throw new UserFacingException("This build is missing the Blueprint import adapter.");
+            ?? throw new UserFacingException(DiagnosticCategory.Tool, "This build is missing the Blueprint import adapter.");
         var projectDirectory = Path.GetDirectoryName(project)!;
         var workspace = Path.Combine(projectDirectory, "Saved", "UEBulkExport", "BlueprintRecovery",
             Guid.NewGuid().ToString("N"));
@@ -62,7 +62,7 @@ internal static class BlueprintEditorRestore
         var exitCode = await RunProcessAsync(start, Path.Combine(workspace, "stdout.log"),
             Path.Combine(workspace, "stderr.log"), ct);
         if (exitCode != 0 || !File.Exists(report))
-            throw new UserFacingException($"Unreal Editor did not complete Blueprint reconstruction (exit {exitCode}).",
+            throw new UserFacingException(DiagnosticCategory.Tool, $"Unreal Editor did not complete Blueprint reconstruction (exit {exitCode}).",
                 $"See {workspace}. Check the Python Editor Script Plugin and required assets in the target UE 5.8 project.");
         await using var reportFile = File.OpenRead(report);
         using var result = await JsonDocument.ParseAsync(reportFile, cancellationToken: ct);
@@ -92,7 +92,7 @@ internal static class BlueprintEditorRestore
     {
         var engine = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(editor)!, "..", ".."));
         var automationTool = ExistingPath(Path.Combine(engine, "Binaries", "DotNET", "AutomationTool", "AutomationTool.exe"),
-            "The Unreal AutomationTool next to the selected editor");
+            "The Unreal AutomationTool next to the selected editor", DiagnosticCategory.Tool);
         // UBT builds in a generated HostProject and rejects action paths over 260 characters.
         var build = Directory.CreateTempSubdirectory("uebs-");
         try
@@ -119,7 +119,7 @@ internal static class BlueprintEditorRestore
             string[] files = [StructBridgeName + ".uplugin", "Binaries/Win64/UnrealEditor.modules",
                 $"Binaries/Win64/UnrealEditor-{StructBridgeName}.dll"];
             if (exitCode != 0 || files.Any(file => !File.Exists(Path.Combine(package, file))))
-                throw new UserFacingException($"Unreal AutomationTool could not build the user-defined struct editor bridge (exit {exitCode}).",
+                throw new UserFacingException(DiagnosticCategory.Tool, $"Unreal AutomationTool could not build the user-defined struct editor bridge (exit {exitCode}).",
                     $"See {stdout}. Unreal Editor 5.8 requires a compatible MSVC toolchain and Windows SDK to build this bridge.");
 
             var output = Path.Combine(workspace, "StructBridge");
@@ -159,7 +159,7 @@ internal static class BlueprintEditorRestore
         ct.ThrowIfCancellationRequested();
         await using var stdoutFile = File.Create(stdoutPath);
         await using var stderrFile = File.Create(stderrPath);
-        using var process = Process.Start(start) ?? throw new UserFacingException($"Could not start {Path.GetFileName(start.FileName)}.");
+        using var process = StartProcess(start);
         var stdout = process.StandardOutput.BaseStream.CopyToAsync(stdoutFile);
         var stderr = process.StandardError.BaseStream.CopyToAsync(stderrFile);
         try { await process.WaitForExitAsync(ct); }
@@ -175,6 +175,19 @@ internal static class BlueprintEditorRestore
         return process.ExitCode;
     }
 
-    private static string ExistingPath(string path, string description) =>
-        File.Exists(path) ? Path.GetFullPath(path) : throw new UserFacingException($"{description} is missing.");
+    private static Process StartProcess(ProcessStartInfo start)
+    {
+        var headline = $"Could not start {Path.GetFileName(start.FileName)}.";
+        try
+        {
+            return Process.Start(start) ?? throw new UserFacingException(DiagnosticCategory.Tool, headline);
+        }
+        catch (System.ComponentModel.Win32Exception error)
+        {
+            throw new UserFacingException(DiagnosticCategory.Tool, headline, error.Message);
+        }
+    }
+
+    private static string ExistingPath(string path, string description, DiagnosticCategory category = DiagnosticCategory.General) =>
+        File.Exists(path) ? Path.GetFullPath(path) : throw new UserFacingException(category, $"{description} is missing.");
 }

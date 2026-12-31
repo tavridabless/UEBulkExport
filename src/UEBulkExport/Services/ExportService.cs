@@ -52,9 +52,14 @@ public sealed class ExportService : IExportService
         ct.ThrowIfCancellationRequested();
 
         var files = exporter.AllFiles
-            .DistinctBy(f => f.Path, StringComparer.OrdinalIgnoreCase)
-            .OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase)
+            .DistinctBy(file =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return file.Path;
+            }, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(file => file.Path, StringComparer.OrdinalIgnoreCase)
             .ToList();
+        ct.ThrowIfCancellationRequested();
 
         return new ScanResult(scanOptions.PaksDirectory, exporter.Containers, files);
     }, ct));

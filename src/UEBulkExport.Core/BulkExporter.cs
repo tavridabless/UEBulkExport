@@ -5,6 +5,7 @@ using CUE4Parse.FileProvider;
 using CUE4Parse.FileProvider.Objects;
 using CUE4Parse.MappingsProvider.Usmap;
 using CUE4Parse.UE4.Assets.Exports;
+using CUE4Parse.UE4.Exceptions;
 using CUE4Parse.UE4.Assets.Exports.Animation;
 using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Exports.Texture;
@@ -73,9 +74,21 @@ public sealed partial class BulkExporter : IDisposable
 
     private void Mount(bool allowEmpty)
     {
-        _provider.Initialize();
-        ContainerAesKeys.Submit(_provider, _options.AesKeys);
-        _provider.Mount();
+        try
+        {
+            _provider.Initialize();
+            ContainerAesKeys.Submit(_provider, _options.AesKeys);
+            _provider.Mount();
+        }
+        catch (UserFacingException error)
+        {
+            error.ClassifyIfUnspecified(DiagnosticCategory.Source);
+            throw;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            throw new UserFacingException(DiagnosticCategory.Source, "Could not read the source containers.", error.Message);
+        }
 
         Log.Info($"mounted {_provider.MountedVfs.Count} container(s), {_provider.Files.Count} entries");
         foreach (var vfs in _provider.MountedVfs)
@@ -84,7 +97,7 @@ public sealed partial class BulkExporter : IDisposable
         Containers = CollectContainers();
 
         if (!allowEmpty && _provider.Files.Count == 0)
-            throw new UserFacingException(
+            throw new UserFacingException(DiagnosticCategory.Source,
                 $"No readable entries in {_options.PaksDirectory}.",
                 "If the containers are encrypted, supply the key with --aes 0x<64 hex chars>.");
 
@@ -92,12 +105,21 @@ public sealed partial class BulkExporter : IDisposable
 
         if (_options.UsmapPath is not null)
         {
-            _provider.MappingsContainer = new FileUsmapTypeMappingsProvider(_options.UsmapPath);
+            _provider.MappingsContainer = OpenMappings(_options.UsmapPath);
             Log.Info($"mappings: {_options.UsmapPath}");
         }
 
         TryQuietly(() => _provider.LoadLocalization());
         TryQuietly(() => _provider.LoadVirtualPaths());
+    }
+
+    internal static FileUsmapTypeMappingsProvider OpenMappings(string path)
+    {
+        try { return new FileUsmapTypeMappingsProvider(path); }
+        catch (Exception error) when (error is not OperationCanceledException and not OutOfMemoryException)
+        {
+            throw new UserFacingException(DiagnosticCategory.Mappings, $"Could not read mappings: {path}", error.Message);
+        }
     }
 
     private List<ContainerInfo> CollectContainers()
@@ -120,7 +142,7 @@ public sealed partial class BulkExporter : IDisposable
         var locked = Containers.Where(c => c.IsLocked).ToList();
         if (locked.Count == 0) return;
 
-        Log.Warn($"{locked.Count} container(s) stayed locked - wrong or missing AES key:");
+        Log.Warn($"{locked.Count} container(s) stayed locked - wrong or missing AES key:", DiagnosticCategory.Source);
         foreach (var vfs in locked)
             Log.Warn($"  {vfs.Name} (key guid {vfs.EncryptionKeyGuid})");
     }
@@ -141,9 +163,14 @@ public sealed partial class BulkExporter : IDisposable
         {
             _provider.LoadPackage(probe);
         }
-        catch (Exception e) when (e.Message.Contains("mapping", StringComparison.OrdinalIgnoreCase))
+        catch (ParserException error) when (IsMappingsFailure(error))
         {
-            throw new UserFacingException(
+            if (_options.UsmapPath is not null)
+                throw new UserFacingException(DiagnosticCategory.Mappings,
+                    "The selected mappings do not describe the package properties.",
+                    "Use a .usmap from the same game build or try --mode raw for a byte-exact export.");
+
+            throw new UserFacingException(DiagnosticCategory.Mappings,
                 "This build stores properties unversioned and cannot be read without a mappings file.",
                 """
                   Every shipping Unreal Engine 5 build is like this, and no tool can work around it:
@@ -161,6 +188,13 @@ public sealed partial class BulkExporter : IDisposable
                 """);
         }
     }
+
+    // CUE4Parse uses ParserException for several unrelated failures, so match its specific mappings diagnostics.
+    internal static bool IsMappingsFailure(ParserException error) =>
+        error is MappingException ||
+        error.Message.Contains("mapping file is missing", StringComparison.OrdinalIgnoreCase) ||
+        error.Message.Contains("Missing prop mappings", StringComparison.OrdinalIgnoreCase) ||
+        error.Message.Contains("No property mappings found", StringComparison.OrdinalIgnoreCase);
 
     // ------------------------------------------------------------------ selection
 
@@ -471,7 +505,7 @@ public sealed partial class BulkExporter : IDisposable
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // Stop cleanly: whatever finished is in the index, so the next run resumes from here.
-            Log.Warn("cancelled - finished entries are recorded, run the same command again to resume");
+            Log.Warn("cancelled - finished entries are recorded, run the same command again to resume", DiagnosticCategory.Cancelled);
             return true;
         }
     }
@@ -549,7 +583,7 @@ public sealed partial class BulkExporter : IDisposable
             _failed += remaining;
             _processed += remaining;
             RecordError($"IoStore conversion ({remaining} incomplete packages)", e);
-            Log.Warn("retoc conversion failed; ordinary files were kept and the IoStore phase can be retried");
+            Log.Warn("IoStore conversion failed; ordinary files were kept and the IoStore phase can be retried");
         }
         finally
         {
@@ -577,10 +611,11 @@ public sealed partial class BulkExporter : IDisposable
         if (_options.Mode is ExportMode.Full)
             Log.Info($"  no converter      : {s.NoConverter}  (properties still written as .json)");
 
+        var failureCategory = s.FailedInputPaths.Count > 0 ? DiagnosticCategory.File : DiagnosticCategory.General;
         if (s.FailedEntries > 0)
-            Log.Warn($"  failed entries    : {s.FailedEntries}  (see errors.csv)");
+            Log.Warn($"  failed entries    : {s.FailedEntries}  (see errors.csv)", failureCategory);
         if (s.FailedObjects > 0)
-            Log.Warn($"  failed objects    : {s.FailedObjects}  (see errors.csv)");
+            Log.Warn($"  failed objects    : {s.FailedObjects}  (see errors.csv)", failureCategory);
 
         Log.Info($"  output            : {s.OutputDirectory}");
     }
@@ -993,7 +1028,8 @@ public sealed partial class BulkExporter : IDisposable
         var message = e.Message.Split('\n')[0].Trim();
         _errors.Add(new ExportError(path, e.GetType().Name, message, inputPath));
 
-        if (_options.Verbose) Log.Error($"{path}: {e.GetType().Name}: {message}");
+        if (_options.Verbose) Log.Error($"{path}: {e.GetType().Name}: {message}",
+            inputPath is null ? DiagnosticCategory.General : DiagnosticCategory.File);
     }
 
     private void WriteErrorReport()

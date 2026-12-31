@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="UEBulkExport.Tests" />
+    <InternalsVisibleTo Include="UEBulkExport" />
     <None Update="ThirdParty/ILSpy-LICENSE.txt" TargetPath="ILSpy-LICENSE.txt"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="ThirdParty/VGAudio-LICENSE.txt" TargetPath="VGAudio-LICENSE.txt"

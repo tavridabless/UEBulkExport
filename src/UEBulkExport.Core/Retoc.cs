@@ -17,6 +17,16 @@ public static class Retoc
         "UE4_25", "UE4_26", "UE4_27", "UE5_0", "UE5_1", "UE5_2", "UE5_3", "UE5_4", "UE5_5", "UE5_6", "UE5_7"
     };
 
+    internal const string BundledVersion = "0.1.5";
+    internal static bool SupportsAutomaticSetup => OperatingSystem.IsWindows() &&
+        System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.X64;
+    internal static string CachedExecutablePath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "UEBulkExport", "native",
+        $"retoc-{BundledVersion}.exe");
+
+    internal static Task<bool> IsVerifiedCacheAsync(CancellationToken ct) =>
+        File.Exists(CachedExecutablePath) ? FileMatchesHashAsync(CachedExecutablePath, ct) : Task.FromResult(false);
+
     private const string DownloadUrl =
         "https://github.com/trumank/retoc/releases/download/v0.1.5/retoc_cli-x86_64-pc-windows-msvc.zip";
     private const string DownloadSha256 =
@@ -29,20 +39,17 @@ public static class Retoc
         ct.ThrowIfCancellationRequested();
         if (explicitPath is not null) return Path.GetFullPath(explicitPath);
 
-        if (!OperatingSystem.IsWindows() || System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture
-            != System.Runtime.InteropServices.Architecture.X64)
-            throw new UserFacingException(
+        if (!SupportsAutomaticSetup)
+            throw new UserFacingException(DiagnosticCategory.Tool,
                 "IoStore legacy conversion needs retoc.",
                 "Download retoc for this platform and pass its executable with --retoc <file>.");
 
-        var cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "UEBulkExport", "native");
-        var executable = Path.Combine(cache, "retoc-0.1.5.exe");
+        var executable = CachedExecutablePath;
         try
         {
-            if (File.Exists(executable) && await FileMatchesHashAsync(executable, ct)) return executable;
+            if (await IsVerifiedCacheAsync(ct)) return executable;
 
-            Directory.CreateDirectory(cache);
+            Directory.CreateDirectory(Path.GetDirectoryName(executable)!);
             Log.Info("downloading retoc 0.1.5 for IoStore package conversion ...");
             using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(2) };
             var archiveBytes = await client.GetByteArrayAsync(DownloadUrl, ct);
@@ -77,7 +84,7 @@ public static class Retoc
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            throw new UserFacingException(
+            throw new UserFacingException(DiagnosticCategory.Tool,
                 $"Could not obtain retoc: {e.Message}",
                 "Download retoc yourself and pass --retoc <file>.");
         }
@@ -89,7 +96,7 @@ public static class Retoc
         ct.ThrowIfCancellationRequested();
         // Cli.Prepare rejects several keys up front; a second key here means a caller skipped it.
         if (options.AesKeys.Count > 1)
-            throw new UserFacingException("retoc accepts only one AES key for a conversion run.");
+            throw new UserFacingException(DiagnosticCategory.Source, "retoc accepts only one AES key for a conversion run.");
 
         var start = new ProcessStartInfo(executable)
         {
@@ -132,12 +139,12 @@ public static class Retoc
         try { started = Process.Start(start); }
         catch (Win32Exception e)
         {
-            throw new UserFacingException($"Could not start retoc: {e.Message}",
+            throw new UserFacingException(DiagnosticCategory.Tool, $"Could not start retoc: {e.Message}",
                 "Check the --retoc executable and its platform.");
         }
 
         using var process = started
-            ?? throw new UserFacingException("Could not start retoc.", "Check the --retoc executable path.");
+            ?? throw new UserFacingException(DiagnosticCategory.Tool, "Could not start retoc.", "Check the --retoc executable path.");
 
         try
         {
@@ -150,7 +157,7 @@ public static class Retoc
             var errors = tails[1];
 
             if (process.ExitCode != 0)
-                throw new UserFacingException(
+                throw new UserFacingException(DiagnosticCategory.Tool,
                     $"retoc conversion failed (exit {process.ExitCode}).",
                     (string.IsNullOrWhiteSpace(errors) ? output : errors) + (unknownVersion
                         ? Environment.NewLine + Environment.NewLine +

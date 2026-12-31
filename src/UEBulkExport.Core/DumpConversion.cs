@@ -282,7 +282,10 @@ public sealed class DumpConversionService
                             var issue = new DumpConversionIssue(
                                 package ?? "UE Viewer batch",
                                 e.Headline,
-                                e.Hint ?? "See umodel.log for details.");
+                                e.Hint ?? "See umodel.log for details.")
+                            {
+                                Category = package is null ? e.Category : DiagnosticCategory.File
+                            };
                             if (!await issueHandler(issue, ct)) throw new OperationCanceledException(ct);
 
                             var physical = package is null ? null : await Task.Run(() => ResolvePackagePath(umodelSource, package), ct);
@@ -324,7 +327,7 @@ public sealed class DumpConversionService
             var sourceHint = IsUE5Source(options.SourceVersion)
                 ? "Inspect the CUE4Parse errors.csv in the working folder. If no mappings were selected, retry with a .usmap from the same game build."
                 : "Check the source engine version and UE Viewer log.";
-            throw new UserFacingException(
+            throw new UserFacingException(DiagnosticCategory.Source,
                 "No files supported by the target Unreal Editor were produced.",
                 sourceHint + actorXHint);
         }
@@ -365,7 +368,7 @@ public sealed class DumpConversionService
         {
             // The editor exits with 0 even when the script fails, so the log is the only witness.
             var pythonErrors = ReadPythonErrors(unrealLog);
-            throw new UserFacingException(
+            throw new UserFacingException(DiagnosticCategory.Tool,
                 "Unreal Editor finished without a conversion report.",
                 pythonErrors.Length > 0
                     ? string.Join(Environment.NewLine, pythonErrors) + Environment.NewLine + "See unreal-import.log."
@@ -374,7 +377,7 @@ public sealed class DumpConversionService
 
         var result = JsonSerializer.Deserialize<ImportResult>(
             await File.ReadAllTextAsync(resultPath, ct), JsonOptions)
-            ?? throw new UserFacingException("The Unreal Editor conversion report is invalid.");
+            ?? throw new UserFacingException(DiagnosticCategory.Tool, "The Unreal Editor conversion report is invalid.");
 
         foreach (var failedFile in result.FailedFiles ?? [])
             failures.Add(new DumpConversionFailure(failedFile, "Unreal import",
@@ -383,6 +386,8 @@ public sealed class DumpConversionService
             failures.Add(new DumpConversionFailure(staleFile, "Unreal import",
                 "The source changed. The existing target was left intact. Allow replacing changed assets to update it."));
         WriteFailureReport(errorReportPath, failures);
+        if (failures.Count > 0)
+            Log.Warn($"{failures.Count} file diagnostic(s). See conversion-errors.csv.", DiagnosticCategory.File);
         if (cookedStage is not null && result.Failed == 0) DumpConversionFreshness.PruneCookedStages(cookedStage);
 
         progress?.Report(new("Done", 1, "Dump conversion finished."));
@@ -413,18 +418,18 @@ public sealed class DumpConversionService
     internal static void Validate(DumpConversionOptions options)
     {
         if (!OperatingSystem.IsWindows())
-            throw new UserFacingException("Dump conversion currently requires Windows.");
+            throw new UserFacingException(DiagnosticCategory.Tool, "Dump conversion currently requires Windows.");
         if (!Directory.Exists(options.SourceDirectory))
-            throw new UserFacingException("The dump folder does not exist.");
+            throw new UserFacingException(DiagnosticCategory.Source, "The dump folder does not exist.");
         var isUE5 = IsUE5Source(options.SourceVersion);
         if (!isUE5 && !File.Exists(options.UModelPath))
-            throw new UserFacingException("UE Viewer (umodel) was not found.");
+            throw new UserFacingException(DiagnosticCategory.Tool, "UE Viewer (umodel) was not found.");
         if (isUE5 && !string.IsNullOrWhiteSpace(options.MappingsPath) && !File.Exists(options.MappingsPath))
-            throw new UserFacingException(
+            throw new UserFacingException(DiagnosticCategory.Mappings,
                 "The selected mappings (.usmap) file does not exist.",
                 "Choose an existing mappings file, or clear the field to try the UE5 export without mappings.");
         if (!File.Exists(options.UnrealEditorPath))
-            throw new UserFacingException("UnrealEditor-Cmd was not found.");
+            throw new UserFacingException(DiagnosticCategory.Tool, "UnrealEditor-Cmd was not found.");
         if (!File.Exists(options.TargetProject) ||
             !Path.GetExtension(options.TargetProject).Equals(".uproject", StringComparison.OrdinalIgnoreCase))
             throw new UserFacingException("Select a valid .uproject file.");
@@ -436,7 +441,7 @@ public sealed class DumpConversionService
     {
         var (major, minor) = ParseSourceVersion(version);
         if (major != 4)
-            throw new UserFacingException(
+            throw new UserFacingException(DiagnosticCategory.Source,
                 "UE Viewer supports this converter only for Unreal Engine 4.0 through 4.27 sources.",
                 "Choose the exact version used to cook the source game.");
         return $"ue{major}.{minor}";
@@ -452,7 +457,7 @@ public sealed class DumpConversionService
             !int.TryParse(match.Groups["minor"].Value, out var minor) ||
             (major == 4 && minor is < 0 or > 27) || (major == 5 && minor is < 0 or > 8) ||
             major is not (4 or 5))
-            throw new UserFacingException(
+            throw new UserFacingException(DiagnosticCategory.Source,
                 "This converter supports Unreal Engine 4.0–4.27 and 5.0–5.8 source dumps.",
                 "Choose the exact version used to cook the source game.");
         return (major, minor);
@@ -868,10 +873,10 @@ public sealed class DumpConversionService
         try { started = Process.Start(start); }
         catch (Win32Exception e)
         {
-            throw new UserFacingException($"Could not start {displayName}: {e.Message}");
+            throw new UserFacingException(DiagnosticCategory.Tool, $"Could not start {displayName}: {e.Message}");
         }
 
-        using var process = started ?? throw new UserFacingException($"Could not start {displayName}.");
+        using var process = started ?? throw new UserFacingException(DiagnosticCategory.Tool, $"Could not start {displayName}.");
         lock (_processLock) _activeProcess = process;
 
         var logGate = new object();
@@ -912,7 +917,7 @@ public sealed class DumpConversionService
 
                     Kill(process);
                     await DrainAsync(pumps);
-                    throw new UserFacingException(
+                    throw new UserFacingException(DiagnosticCategory.Tool,
                         $"{displayName} stopped responding and was closed.",
                         $"It printed nothing for {inactivityTimeout.TotalMinutes:N0} minutes. " +
                         $"The output so far is in {Path.GetFileName(logPath)}.");
@@ -926,7 +931,7 @@ public sealed class DumpConversionService
             {
                 string lastLines;
                 lock (logGate) lastLines = string.Join(Environment.NewLine, tail).Trim();
-                throw new UserFacingException($"{displayName} failed (exit {process.ExitCode}).", lastLines);
+                throw new UserFacingException(DiagnosticCategory.Tool, $"{displayName} failed (exit {process.ExitCode}).", lastLines);
             }
         }
         catch (OperationCanceledException)
@@ -1228,7 +1233,17 @@ public sealed record DumpConversionProgress(string Stage, double Fraction, strin
 public enum DumpConversionDiagnosticLevel { Warning, Error }
 
 /// <summary>Semantic read-only check, localized by the desktop presentation layer.</summary>
-public sealed record DumpConversionDiagnostic(DumpConversionDiagnosticLevel Level, string Code, string? Detail = null);
+public sealed record DumpConversionDiagnostic(DumpConversionDiagnosticLevel Level, string Code, string? Detail = null)
+{
+    public DiagnosticCategory Category => Code switch
+    {
+        "SourceVersionInvalid" or "SourceMissing" or "NoImportableSource" or "SourceUnreadable" or
+            "EmptyPayloads" or "ActorXUnsupported" or "HiddenPackages" or "CookedLimitations" => DiagnosticCategory.Source,
+        "MappingsMissing" or "MappingsUnconfirmed" => DiagnosticCategory.Mappings,
+        "EditorMissing" or "UModelMissing" or "PlatformUnsupported" => DiagnosticCategory.Tool,
+        _ => DiagnosticCategory.General
+    };
+}
 
 public sealed record DumpConversionPreflight(
     int CookedPackages,
@@ -1247,7 +1262,10 @@ public sealed record DumpConversionPreflight(
     public bool CanProceed => Diagnostics.All(item => item.Level != DumpConversionDiagnosticLevel.Error);
 }
 
-public sealed record DumpConversionIssue(string SourceFile, string Headline, string Details);
+public sealed record DumpConversionIssue(string SourceFile, string Headline, string Details)
+{
+    public DiagnosticCategory Category { get; init; }
+}
 
 public sealed record DumpConversionFailure(string SourceFile, string Stage, string Error);
 

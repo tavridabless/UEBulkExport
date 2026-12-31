@@ -18,14 +18,14 @@ internal sealed class Audio
     public Audio(Options options)
     {
         var searchDirectories = Natives.CandidateDirectories(options).Where(Directory.Exists).ToArray();
-        _vgmStream = Resolve(options.VgmStreamPath, "vgmstream-cli", searchDirectories);
+        _vgmStream = ResolveExecutable(options.VgmStreamPath, "vgmstream-cli", searchDirectories);
         if (options.AudioFormat != AudioFormat.Wav)
         {
-            _ffmpeg = Resolve(options.FFmpegPath, "ffmpeg", searchDirectories);
+            _ffmpeg = ResolveExecutable(options.FFmpegPath, "ffmpeg", searchDirectories);
             if (OperatingSystem.IsWindows())
             {
-                _binkDecoder = Resolve(null, "binkadec", searchDirectories);
-                _radDecoder = Resolve(options.RadAudioDecoderPath, "radadec", searchDirectories);
+                _binkDecoder = ResolveExecutable(null, "binkadec", searchDirectories);
+                _radDecoder = ResolveExecutable(options.RadAudioDecoderPath, "radadec", searchDirectories);
             }
         }
 
@@ -33,18 +33,18 @@ internal sealed class Audio
             Log.Info($"vgmstream: {_vgmStream}");
         else if (options.AudioFormat == AudioFormat.Wav)
             Log.Warn("vgmstream not found - BINKA/ADPCM audio is written in its original form. " +
-                     "Pass --vgmstream to also get .wav files.");
+                     "Pass --vgmstream to also get .wav files.", DiagnosticCategory.Tool);
 
         if (_ffmpeg is not null)
             Log.Info($"FFmpeg: {_ffmpeg}");
         else if (options.AudioFormat != AudioFormat.Wav)
-            Log.Warn("FFmpeg not found. Add it to PATH or set --ffmpeg to encode OGG/MP3 audio.");
+            Log.Warn("FFmpeg not found. Add it to PATH or set --ffmpeg to encode OGG/MP3 audio.", DiagnosticCategory.Tool);
 
         if (_radDecoder is not null)
             Log.Info($"RAD Audio decoder: {_radDecoder}");
     }
 
-    private static string? Resolve(string? explicitPath, string name, IEnumerable<string> searchDirectories)
+    internal static string? ResolveExecutable(string? explicitPath, string name, IEnumerable<string> searchDirectories)
     {
         if (!string.IsNullOrWhiteSpace(explicitPath)) return Path.GetFullPath(explicitPath);
 

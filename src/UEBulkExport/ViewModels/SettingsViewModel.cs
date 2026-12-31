@@ -33,6 +33,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _vgmStreamPath;
     [ObservableProperty] private string _fFmpegPath;
 
+    internal Func<Options>? ToolchainOptions { get; init; }
+    internal Func<(string UModel, string Project, string Editor)>? ConversionToolPaths { get; init; }
+
+    [ObservableProperty] private IReadOnlyList<ToolDiagnosticRow> _toolDiagnostics = [];
+
     public string SettingsFile => AppSettings.FilePath;
     public int MaxThreads => Math.Max(1, Environment.ProcessorCount * 2);
 
@@ -101,6 +106,47 @@ public sealed partial class SettingsViewModel : ObservableObject
     private async Task BrowseFFmpeg() => FFmpegPath = await DialogService.PickExecutableAsync(FFmpegPath) ?? FFmpegPath;
 
     [RelayCommand]
+    private async Task CheckTools(CancellationToken ct)
+    {
+        ToolDiagnostics = [];
+        var options = ToolchainOptions?.Invoke() ?? new Options
+        {
+            RetocPath = RetocPath,
+            FFmpegPath = FFmpegPath,
+            VgmStreamPath = VgmStreamPath,
+            OodlePath = OodlePath,
+            ZlibPath = ZlibPath
+        };
+        var (uModel, project, editor) = ConversionToolPaths?.Invoke() ??
+            (_settings.UModelPath, _settings.TargetProjectPath, _settings.UnrealEditorPath);
+        try
+        {
+            var report = await Task.Run(async () =>
+            {
+                if (OperatingSystem.IsWindows() && (string.IsNullOrWhiteSpace(uModel) || string.IsNullOrWhiteSpace(editor)))
+                {
+                    var discovered = ConversionPathDiscovery.Find(uModel, project, editor, searchProjects: false);
+                    if (string.IsNullOrWhiteSpace(uModel)) uModel = discovered.UModelPath ?? "";
+                    if (string.IsNullOrWhiteSpace(editor)) editor = discovered.UnrealEditorPath ?? "";
+                }
+
+                return await ToolchainManager.InspectAsync(options, uModel, editor, ct);
+            }, ct);
+            ct.ThrowIfCancellationRequested();
+            ToolDiagnostics = report.Select(item => new ToolDiagnosticRow(
+                item.Name,
+                Loc.Instance[$"Toolchain.Status.{item.Status}"],
+                Loc.Instance.Format("Toolchain.Version", item.Version ?? Loc.Instance["Toolchain.UnknownVersion"]),
+                Loc.Instance[$"Toolchain.Platform.{item.Platform}"],
+                item.Path ?? "—")).ToArray();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // The window is closing.
+        }
+    }
+
+    [RelayCommand]
     private void OpenSettingsFolder() => ShellHelper.OpenFolder(Path.GetDirectoryName(AppSettings.FilePath)!);
 
     [RelayCommand]
@@ -147,6 +193,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         SettingsReset?.Invoke();
     }
 }
+
+public sealed record ToolDiagnosticRow(string Name, string Status, string Version, string Platform, string Path);
 
 public sealed record ThemeOption(string Code, string LabelKey)
 {

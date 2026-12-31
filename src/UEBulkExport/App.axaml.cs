@@ -22,14 +22,13 @@ public sealed class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
+        Log.AddSink(LogSink);
         Settings = AppSettings.Load();
         // The user's own choice wins, then the language picked in the installer, then English. The
         // OS language is deliberately not consulted.
         Loc.Instance.Language = !string.IsNullOrEmpty(Settings.Language) ? Settings.Language
             : AppSettings.InstallerLanguage() ?? Loc.DefaultLanguage;
         ApplyTheme(Settings.Theme);
-
-        Log.AddSink(LogSink);
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {

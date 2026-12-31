@@ -14,6 +14,11 @@ public enum LogLevel
 
 public readonly record struct LogEntry(DateTime Time, LogLevel Level, string Message, string? Detail = null)
 {
+    public DiagnosticCategory Category { get; init; }
+
+    public string DisplayMessage => Category == DiagnosticCategory.General
+        ? Message : $"[{Category.ToString().ToLowerInvariant()}] {Message}";
+
     /// <summary>The line as it appears in the log file and on a plain console.</summary>
     public string Format()
     {
@@ -23,11 +28,11 @@ public readonly record struct LogEntry(DateTime Time, LogLevel Level, string Mes
                 return Message;
             case LogLevel.Problem:
                 return string.IsNullOrEmpty(Detail)
-                    ? Environment.NewLine + Message + Environment.NewLine
-                    : Environment.NewLine + Message + Environment.NewLine + Detail + Environment.NewLine;
+                    ? Environment.NewLine + DisplayMessage + Environment.NewLine
+                    : Environment.NewLine + DisplayMessage + Environment.NewLine + Detail + Environment.NewLine;
             default:
                 var tag = Level switch { LogLevel.Info => "INF", LogLevel.Warn => "WRN", _ => "ERR" };
-                return $"{Time:HH:mm:ss} [{tag}] {Message}";
+                return $"{Time:HH:mm:ss} [{tag}] {DisplayMessage}";
         }
     }
 }
@@ -93,15 +98,20 @@ public static class Log
 
     public static void Info(string message) => Emit(LogLevel.Info, message);
     public static void Warn(string message) => Emit(LogLevel.Warn, message);
+    public static void Warn(string message, DiagnosticCategory category) => Emit(LogLevel.Warn, message, category: category);
     public static void Error(string message) => Emit(LogLevel.Error, message);
+    public static void Error(string message, DiagnosticCategory category) => Emit(LogLevel.Error, message, category: category);
     public static void Raw(string message) => Emit(LogLevel.Raw, message);
 
     /// <summary>A headline with an indented explanation under it, for problems worth stopping on.</summary>
     public static void Problem(string headline, string? detail = null) => Emit(LogLevel.Problem, headline, detail);
 
-    private static void Emit(LogLevel level, string message, string? detail = null)
+    public static void Problem(UserFacingException error) => Emit(LogLevel.Problem, error.Headline, error.Hint, error.Category);
+
+    private static void Emit(LogLevel level, string message, string? detail = null,
+        DiagnosticCategory category = DiagnosticCategory.General)
     {
-        var entry = new LogEntry(DateTime.Now, level, message, detail);
+        var entry = new LogEntry(DateTime.Now, level, message, detail) { Category = category };
 
         lock (Gate)
         {

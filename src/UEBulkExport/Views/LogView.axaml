@@ -5,6 +5,7 @@
              xmlns:conv="using:UEBulkExport.Gui.Converters"
              xmlns:core="using:UEBulkExport"
              x:Class="UEBulkExport.Gui.Views.LogView"
+             x:CompileBindings="True"
              x:DataType="vm:LogViewModel">
 
   <Grid RowDefinitions="Auto,Auto,Auto,*" Margin="28,24,28,20">
@@ -37,7 +38,7 @@
                 <TextBlock Grid.Column="1" Text="{Binding Level, Converter={x:Static conv:LogLevelTagConverter.Instance}}"
                            Classes="Mono" FontWeight="SemiBold"
                            Foreground="{Binding Level, Converter={x:Static conv:LogLevelBrushConverter.Instance}}" />
-                <TextBlock Grid.Column="2" Text="{Binding Message}" Classes="Mono" TextWrapping="Wrap"
+                <TextBlock Grid.Column="2" Text="{Binding DisplayMessage}" Classes="Mono" TextWrapping="Wrap"
                            Foreground="{Binding Level, Converter={x:Static conv:LogLevelBrushConverter.Instance}}" />
               </Grid>
             </DataTemplate>

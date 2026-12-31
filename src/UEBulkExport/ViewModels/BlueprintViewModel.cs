@@ -34,12 +34,15 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
     private Options? _inspectedSource;
     private bool _disposed;
     private bool _sourceProfileSet;
-    private readonly Func<bool>? _hasExportSource;
+    private WorkflowStep _errorStep;
+    private readonly ActiveGameContext? _activeGame;
+    private bool _applyingSource;
     private string? _oodlePath;
     private string? _zlibPath;
     private ETexturePlatform _platform = ETexturePlatform.DesktopMobile;
 
     public IReadOnlyList<GameOption> Games { get; }
+    internal event Action<WorkflowStep>? StepErrorRaised;
     public Func<Task<string?>>? PickReportPathAsync { get; set; }
     public Func<Task<string?>>? PickReconstructionPathAsync { get; set; }
     public Func<Task<string?>>? PickBatchReconstructionPathAsync { get; set; }
@@ -49,6 +52,7 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
     [ObservableProperty] private GameOption _game;
     [ObservableProperty] private string _usmapPath = "";
     [ObservableProperty] private string _aesText = "";
+    private bool _invalidAesKey;
     [ObservableProperty] private bool _advancedOpen;
     [ObservableProperty] private bool _isBusy;
     [ObservableProperty] private string _statusText = L["Blueprint.Idle"];
@@ -62,8 +66,18 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
     [ObservableProperty] private int _resultTabIndex;
 
     public bool CanEdit => !_disposed && !IsBusy;
-    public bool CanUseExport => CanEdit && _hasExportSource?.Invoke() != false;
-    public bool CanAnalyze => CanEdit && !string.IsNullOrWhiteSpace(PaksPath);
+    public bool CanUseExport => CanEdit && (_activeGame is null || _activeGame.SourcePath.Length > 0);
+    public bool CanAnalyze => CanEdit && !string.IsNullOrWhiteSpace(PaksPath) && HasValidPackage && !_invalidAesKey &&
+        (_sourceProfileSet || _activeGame is null || _activeGame.Index is not null);
+    public string SourceScanStatus => _sourceProfileSet ? "" : _activeGame?.ScanStatus ?? "";
+    public bool SourceScanIsError => !_sourceProfileSet && _activeGame?.Phase is ScanPhase.Missing or ScanPhase.Failed;
+    public string SourceStepError => HasError && _errorStep == WorkflowStep.Source ? Error
+        : _invalidAesKey ? L["Workflow.Aes.Invalid"]
+        : string.IsNullOrWhiteSpace(PaksPath) && SourceScanStatus.Length == 0 ? L["Blueprint.Source.Required"] : "";
+    public string AnalysisStepError => !HasValidPackage ? L["Blueprint.Package.Invalid"]
+        : HasError && _errorStep == WorkflowStep.Review ? Error : "";
+    public string RecoveryStepError => HasError && _errorStep == WorkflowStep.Run ? Error : "";
+    private bool HasValidPackage => string.IsNullOrWhiteSpace(PackagePath) || IsPackagePath(PackagePath.Trim());
     public bool CanCancel => !_disposed && _operation is { IsCancellationRequested: false };
     public bool CanSave => CanEdit && HasReport;
     public bool CanSaveReconstruction => CanEdit && SelectedClass is not null;
@@ -84,14 +98,16 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
     public bool HasCoverageWarning => CoverageWarning.Length > 0;
     public IReadOnlyList<string> DetailValues { get; private set; } = [];
 
-    public BlueprintViewModel(ExportViewModel export) : this(export.Games, export.ToOptions)
+    public BlueprintViewModel(ExportViewModel export) : this(export.Games, export.ActiveGame.ReadSource)
     {
-        _hasExportSource = () => export.HasSource;
-        var current = export.ToOptions();
-        _oodlePath = current.OodlePath;
-        _zlibPath = current.ZlibPath;
-        _platform = current.Platform;
+        _activeGame = export.ActiveGame;
+        var source = _activeGame.ReadSource();
+        _oodlePath = source.OodlePath;
+        _zlibPath = source.ZlibPath;
+        _platform = source.Platform;
         _game = export.SelectedGame;
+        _activeGame.Changed += OnActiveGameChanged;
+        OnActiveGameChanged();
     }
 
     internal BlueprintViewModel(IReadOnlyList<GameOption> games, Func<Options> readExportSource,
@@ -113,26 +129,64 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
         _sourceProfileSet = true;
         var sameSource = string.Equals(PaksPath.Trim(), source.PaksDirectory, StringComparison.OrdinalIgnoreCase);
         var packages = source.SelectedPaths?.Where(IsPackagePath).Take(2).ToArray();
-        PaksPath = source.PaksDirectory;
-        PackagePath = packagePath ?? (packages is { Length: 1 } ? packages[0] : sameSource ? PackagePath : "");
-        if (Games.FirstOrDefault(game => game.Value == source.Game) is { } profile) Game = profile;
-        UsmapPath = source.UsmapPath ?? "";
-        AesText = string.Join("; ", source.AesKeys);
-        _oodlePath = source.OodlePath;
-        _zlibPath = source.ZlibPath;
-        _platform = source.Platform;
+        ApplySource(source, packagePath ?? (packages is { Length: 1 } ? packages[0] : sameSource ? PackagePath : ""));
+        RefreshSourceCommands();
+    }
+
+    private void OnActiveGameChanged()
+    {
+        if (CanEdit && !_sourceProfileSet && _activeGame is { } context)
+        {
+            if (context.Index is not null) ApplySource(context.ReadSource(), "");
+            else if (!string.Equals(PaksPath, context.SourcePath, StringComparison.Ordinal)) ApplySource(null, "");
+        }
+
+        RefreshSourceCommands();
+    }
+
+    private void ApplySource(Options? source, string packagePath)
+    {
+        var path = source?.PaksDirectory ?? "";
+        var game = source is null ? Game : Games.FirstOrDefault(profile => profile.Value == source.Game) ?? Game;
+        var mappings = source?.UsmapPath ?? "";
+        var keys = source is null ? "" : string.Join("; ", source.AesKeys);
+        var platform = source?.Platform ?? _platform;
+        var oodle = source is null ? _oodlePath : source.OodlePath;
+        var zlib = source is null ? _zlibPath : source.ZlibPath;
+        if (PaksPath == path && PackagePath == packagePath && Game == game && UsmapPath == mappings &&
+            AesText == keys && _platform == platform && _oodlePath == oodle && _zlibPath == zlib)
+            return;
+
+        _applyingSource = true;
+        try
+        {
+            PaksPath = path;
+            PackagePath = packagePath;
+            Game = game;
+            UsmapPath = mappings;
+            AesText = keys;
+            _oodlePath = oodle;
+            _zlibPath = zlib;
+            _platform = platform;
+        }
+        finally
+        {
+            _applyingSource = false;
+        }
         ClearReport();
     }
 
-    internal void TryUseInitialExportSource()
-    {
-        if (!_sourceProfileSet && !HasReport) UseExportSource(packagePath: "");
-    }
-
-    internal void RefreshExportSourceAvailability()
+    private void RefreshSourceCommands()
     {
         OnPropertyChanged(nameof(CanUseExport));
+        OnPropertyChanged(nameof(SourceScanStatus));
+        OnPropertyChanged(nameof(SourceScanIsError));
+        NotifyStepErrors();
+        OnPropertyChanged(nameof(CanAnalyze));
+        OnPropertyChanged(nameof(CanResumeProject));
         UseExportCommand.NotifyCanExecuteChanged();
+        AnalyzeCommand.NotifyCanExecuteChanged();
+        ResumeProjectCommand.NotifyCanExecuteChanged();
     }
 
     [RelayCommand(CanExecute = nameof(CanUseExport))]
@@ -198,11 +252,22 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
-            if (!_disposed) StatusText = L["Blueprint.Cancelled"];
+            if (!_disposed)
+            {
+                StatusText = L["Blueprint.Cancelled"];
+                Log.Warn(StatusText, DiagnosticCategory.Cancelled);
+            }
         }
         catch (Exception error)
         {
-            if (!_disposed) ShowError(error, "Blueprint.Error.Analysis");
+            if (!_disposed)
+            {
+                var step = error is UserFacingException
+                    {
+                        Category: DiagnosticCategory.Source or DiagnosticCategory.Mappings or DiagnosticCategory.Tool
+                    } ? WorkflowStep.Source : WorkflowStep.Review;
+                ShowError(error, "Blueprint.Error.Analysis", step);
+            }
         }
         finally
         {
@@ -223,7 +288,7 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
 
     [RelayCommand(CanExecute = nameof(CanSave))]
     private Task SaveReport() => CanSave && _report is { } report
-        ? SaveOutputAsync(PickReportPathAsync, path => BlueprintRecovery.WriteReport(report, path), "Blueprint.Saved")
+        ? SaveOutputAsync(PickReportPathAsync, path => BlueprintRecovery.WriteReport(report, path), "Blueprint.Saved", WorkflowStep.Review)
         : Task.CompletedTask;
 
     [RelayCommand(CanExecute = nameof(CanSaveReconstruction))]
@@ -242,11 +307,12 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
                     result.FunctionsReconstructed, result.FunctionsStubbed, result.FunctionsOmitted, result.EventsReconstructed))
         : Task.CompletedTask;
 
-    private Task SaveOutputAsync(Func<Task<string?>>? pick, Action<string> write, string successKey) =>
-        SaveOutputAsync(pick, path => { write(path); return successKey; }, key => L[key]);
+    private Task SaveOutputAsync(Func<Task<string?>>? pick, Action<string> write, string successKey,
+        WorkflowStep step = WorkflowStep.Review) =>
+        SaveOutputAsync(pick, path => { write(path); return successKey; }, key => L[key], step);
 
     private async Task SaveOutputAsync<TResult>(Func<Task<string?>>? pick, Func<string, TResult> write,
-        Func<TResult, string> describeSuccess)
+        Func<TResult, string> describeSuccess, WorkflowStep step = WorkflowStep.Review)
     {
         if (pick is null) return;
         IsBusy = true;
@@ -261,7 +327,7 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
         }
         catch (Exception error)
         {
-            if (!_disposed) ShowError(error, "Blueprint.Error.Output");
+            if (!_disposed) ShowError(error, "Blueprint.Error.Output", step);
         }
         finally
         {
@@ -280,14 +346,16 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
             Mode = ExportMode.List,
             Game = Game.Value,
             Platform = _platform,
-            AesKeys = AesText.Split(['\r', '\n', ';'],
-                StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToList(),
+            AesKeys = ReadAesKeys(),
             UsmapPath = string.IsNullOrWhiteSpace(UsmapPath) ? null : UsmapPath.Trim(),
             OodlePath = _oodlePath,
             ZlibPath = _zlibPath,
             SelectedPaths = target.Length == 0 ? null : new HashSet<string>([target], StringComparer.OrdinalIgnoreCase)
         };
     }
+
+    private List<string> ReadAesKeys() => AesText.Split(['\r', '\n', ';'],
+        StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToList();
 
     private static bool IsPackagePath(string path) => path.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".umap", StringComparison.OrdinalIgnoreCase);
@@ -360,13 +428,17 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
         return string.Join(" ", lines);
     }
 
-    private void ShowError(Exception error, string statusKey)
+    private void ShowError(Exception error, string statusKey, WorkflowStep step)
     {
+        _errorStep = step;
         StatusText = L[statusKey];
         Error = error is UserFacingException message
             ? string.Join(Environment.NewLine, new[] { message.Headline, message.Hint }.OfType<string>())
             : L["Error.Unexpected"];
-        if (error is not UserFacingException) Log.Error(error.ToString());
+        NotifyStepErrors();
+        StepErrorRaised?.Invoke(step);
+        if (error is UserFacingException known) Log.Problem(known);
+        else Log.Error(error.ToString());
     }
 
     private void ClearReport()
@@ -414,27 +486,42 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
 
     partial void OnPaksPathChanged(string value)
     {
+        if (_applyingSource) return;
         _sourceProfileSet = true;
         PackagePath = "";
         ClearReport();
-        OnPropertyChanged(nameof(CanAnalyze));
-        OnPropertyChanged(nameof(CanResumeProject));
-        AnalyzeCommand.NotifyCanExecuteChanged();
-        ResumeProjectCommand.NotifyCanExecuteChanged();
+        RefreshSourceCommands();
     }
 
     partial void OnPackagePathChanged(string value) => OnSourceProfileEdited();
     partial void OnGameChanged(GameOption value) => OnSourceProfileEdited();
     partial void OnUsmapPathChanged(string value) => OnSourceProfileEdited();
-    partial void OnAesTextChanged(string value) => OnSourceProfileEdited();
+    partial void OnAesTextChanged(string value)
+    {
+        _invalidAesKey = !Cli.AreAesKeysValid(ReadAesKeys());
+        OnSourceProfileEdited();
+    }
 
     private void OnSourceProfileEdited()
     {
+        if (_applyingSource) return;
         _sourceProfileSet = true;
         ClearReport();
+        RefreshSourceCommands();
     }
     partial void OnSearchChanged(string value) => ApplySearch();
-    partial void OnErrorChanged(string value) => OnPropertyChanged(nameof(HasError));
+    partial void OnErrorChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasError));
+        NotifyStepErrors();
+    }
+
+    private void NotifyStepErrors()
+    {
+        OnPropertyChanged(nameof(SourceStepError));
+        OnPropertyChanged(nameof(AnalysisStepError));
+        OnPropertyChanged(nameof(RecoveryStepError));
+    }
     partial void OnDiagnosticsChanged(IReadOnlyList<string> value) => OnPropertyChanged(nameof(HasDiagnostics));
     partial void OnVisibleFunctionsChanged(IReadOnlyList<BlueprintFunctionRow> value) =>
         OnPropertyChanged(nameof(HasVisibleFunctions));
@@ -465,28 +552,26 @@ public sealed partial class BlueprintViewModel : ObservableObject, IDisposable
     partial void OnIsBusyChanged(bool value)
     {
         OnPropertyChanged(nameof(CanEdit));
-        OnPropertyChanged(nameof(CanAnalyze));
-        OnPropertyChanged(nameof(CanResumeProject));
         OnPropertyChanged(nameof(CanCancel));
         OnPropertyChanged(nameof(CanSave));
         OnPropertyChanged(nameof(CanSaveReconstruction));
         OnPropertyChanged(nameof(CanRecoverProject));
-        AnalyzeCommand.NotifyCanExecuteChanged();
-        ResumeProjectCommand.NotifyCanExecuteChanged();
         CancelCommand.NotifyCanExecuteChanged();
         SaveReportCommand.NotifyCanExecuteChanged();
         SaveReconstructionCommand.NotifyCanExecuteChanged();
         SaveBatchReconstructionCommand.NotifyCanExecuteChanged();
         RecoverProjectCommand.NotifyCanExecuteChanged();
         NotifyLinkedReconstructionAvailability();
-        RefreshExportSourceAvailability();
+        OnActiveGameChanged();
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        if (_activeGame is not null) _activeGame.Changed -= OnActiveGameChanged;
         _operation?.Cancel();
+        StepErrorRaised = null;
         PickReportPathAsync = null;
         PickReconstructionPathAsync = null;
         PickLinkedReconstructionPathAsync = null;

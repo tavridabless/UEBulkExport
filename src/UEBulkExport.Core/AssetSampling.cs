@@ -212,6 +212,7 @@ public sealed partial class BulkExporter
         {
             cancelled = true;
             WriteErrorReport();
+            Log.Warn("Sample cancelled; the partial report was kept.", DiagnosticCategory.Cancelled);
         }
         finally
         {

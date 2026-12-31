@@ -105,12 +105,22 @@ public static partial class BlueprintRecovery
     {
         limits ??= new BlueprintRecoveryLimits();
         ValidateLimits(limits);
-        var resolved = ResolveSource(source, cancellationToken);
+        Options resolved;
+        try { resolved = ResolveSource(source, cancellationToken); }
+        catch (UserFacingException error)
+        {
+            error.ClassifyIfUnspecified(DiagnosticCategory.Source);
+            throw;
+        }
+
         var identity = GetSourceIdentity(resolved);
         using var exporter = OpenResolvedSource(resolved, cancellationToken);
         var report = ReadReport(exporter, limits, cancellationToken);
         if (identity != GetSourceIdentity(resolved))
-            throw new UserFacingException("The Blueprint source changed during inspection. Run the coverage inspection again.");
+            throw new UserFacingException(DiagnosticCategory.Source,
+                "The Blueprint source changed during inspection. Run the coverage inspection again.");
+        if (report.PackagesFailed > 0)
+            Log.Warn($"{report.PackagesFailed} package(s) could not be inspected. See Blueprint diagnostics.", DiagnosticCategory.File);
         return report with { SourceIdentity = identity };
     }
 
@@ -126,7 +136,7 @@ public static partial class BlueprintRecovery
     {
         ArgumentNullException.ThrowIfNull(source);
         if (source.Game < EGame.GAME_UE4_0)
-            throw new UserFacingException("Blueprint inspection requires an Unreal Engine 4 or Unreal Engine 5 source version.");
+            throw new UserFacingException(DiagnosticCategory.Source, "Blueprint inspection requires an Unreal Engine 4 or Unreal Engine 5 source version.");
         cancellationToken.ThrowIfCancellationRequested();
 
         var options = new Options
@@ -165,9 +175,17 @@ public static partial class BlueprintRecovery
     internal static BulkExporter OpenResolvedSource(Options options, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        Natives.Initialize(options);
-        cancellationToken.ThrowIfCancellationRequested();
-        return new BulkExporter(options);
+        try
+        {
+            Natives.Initialize(options);
+            cancellationToken.ThrowIfCancellationRequested();
+            return new BulkExporter(options);
+        }
+        catch (UserFacingException error)
+        {
+            error.ClassifyIfUnspecified(DiagnosticCategory.Source);
+            throw;
+        }
     }
 
     internal static BlueprintRecoveryReport ReadReport(BulkExporter exporter, BlueprintRecoveryLimits limits,
@@ -199,7 +217,13 @@ public sealed partial class BulkExporter
     internal BlueprintRecoveryReport ReadBlueprints(BlueprintRecoveryLimits limits, CancellationToken cancellationToken,
         string? checkpoints = null)
     {
-        Mount();
+        try { Mount(); }
+        catch (UserFacingException error)
+        {
+            error.ClassifyIfUnspecified(DiagnosticCategory.Source);
+            throw;
+        }
+
         _provider.ReadScriptData = true;
         var files = SelectFiles(cancellationToken, allowEmpty: true, predicate: file => file.IsUePackage);
         var locked = Containers.Where(container => container.IsLocked).ToArray();

@@ -1,3 +1,6 @@
+# Test reports
+TestResults/
+
 # Build output and packaged releases
 bin/
 obj/

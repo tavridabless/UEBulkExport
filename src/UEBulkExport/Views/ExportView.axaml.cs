@@ -31,12 +31,22 @@ public sealed partial class ExportView : UserControl
     private void FocusField(ExportField field)
     {
         if (field == ExportField.Mappings) MappingsSection.IsExpanded = true;
+        if (field is ExportField.Include or ExportField.Exclude or ExportField.Tools)
+        {
+            AdvancedSection.IsExpanded = true;
+            if (field == ExportField.Tools) ToolsSection.IsExpanded = true;
+            else FiltersSection.IsExpanded = true;
+        }
         Control input = field switch
         {
+            ExportField.Result => ExportModeBox,
             ExportField.Output => OutputPathBox,
             ExportField.Engine => EngineBox,
             ExportField.Aes => AesBox,
             ExportField.Mappings => MappingsBox,
+            ExportField.Include => IncludeRegexBox,
+            ExportField.Exclude => ExcludeRegexBox,
+            ExportField.Tools => ToolsSection,
             _ => SourcePathBox
         };
         Dispatcher.UIThread.Post(() =>
@@ -58,7 +68,13 @@ public sealed partial class ExportView : UserControl
                 Dispatcher.UIThread.Post(() => SelectionCard.BringIntoView(), DispatcherPriority.Background);
                 break;
             case nameof(ExportViewModel.HasOutcome) when _viewModel.HasOutcome:
-                Dispatcher.UIThread.Post(() => OutcomeCard.BringIntoView(), DispatcherPriority.Background);
+                Control target = _viewModel.HasError ? _viewModel.FailureStep switch
+                {
+                    WorkflowStep.Source => SourceFailureLabel,
+                    WorkflowStep.Review => ReviewFailureLabel,
+                    _ => OutcomeCard
+                } : OutcomeCard;
+                Dispatcher.UIThread.Post(() => target.BringIntoView(), DispatcherPriority.Background);
                 break;
         }
     }

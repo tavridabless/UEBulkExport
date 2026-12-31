@@ -120,6 +120,7 @@ public sealed class Options
           UEBulkExport.Cli --paks <path> --out <dir> [options]
           UEBulkExport --paks <path> --out <dir> [options]      (the GUI build accepts the same arguments)
           UEBulkExport.Cli recipe --help                       (portable export settings)
+          UEBulkExport.Cli tools --help                        (check local conversion tools)
           UEBulkExport.Cli sample --help                       (convert a small sample by asset type)
           UEBulkExport.Cli compare --help                      (compare two builds)
           UEBulkExport.Cli source --help                       (recover or decompile managed C#)

@@ -11,9 +11,12 @@ namespace UEBulkExport.Gui.ViewModels;
 
 /// <summary>How far a form is from being runnable; drives the text next to the main action.</summary>
 public enum Readiness { Ready, Warning, Blocked }
-internal enum MigrateField { Source, Project, Destination, Editor, Mappings, UModel }
+internal enum MigrateField { Source, Project, Destination, Editor, Mappings, UModel, Plan }
 
-public sealed record MigrationDiagnosticViewModel(string Text, bool IsError);
+public sealed record MigrationDiagnosticViewModel(string Text, bool IsError, WorkflowStep Step)
+{
+    public DiagnosticCategory Category { get; init; }
+}
 
 /// <summary>
 /// The Migrate page: rebuilds a UE4 or UE5 cooked dump as assets of another Unreal project. A workflow of
@@ -55,6 +58,7 @@ public sealed partial class MigrateViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _isConfirming;
     [ObservableProperty] private bool _toolsExpanded;
     [ObservableProperty] private bool _hasPendingIssue;
+    [ObservableProperty] private DiagnosticCategory _outcomeCategory;
     [ObservableProperty] private double _progress;
     [ObservableProperty] private string _stage = "";
     [ObservableProperty] private string _detectionNote = "";
@@ -164,22 +168,54 @@ public sealed partial class MigrateViewModel : ObservableObject, IDisposable
         }
     }
 
+    private (string Text, MigrateField Field) SourceProblem => string.IsNullOrWhiteSpace(SourcePath)
+        ? (L["Migrate.Ready.NoSource"], MigrateField.Source)
+        : !Directory.Exists(SourcePath.Trim()) ? (L["Migrate.Ready.SourceMissing"], MigrateField.Source) : ("", MigrateField.Source);
+
+    private (string Text, MigrateField Field) TargetProblem
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(TargetProjectPath)) return (L["Migrate.Ready.NoProject"], MigrateField.Project);
+            if (!ProjectFound) return (L["Migrate.Ready.ProjectMissing"], MigrateField.Project);
+            return DumpConversionService.IsValidDestination(DestinationPath)
+                ? ("", MigrateField.Destination) : (L["Migrate.Ready.BadDestination"], MigrateField.Destination);
+        }
+    }
+
+    private (string Text, MigrateField Field) ToolsProblem
+    {
+        get
+        {
+            if (!EditorFound) return (L["Migrate.Ready.NoEditor"], MigrateField.Editor);
+            if (IsUE5Source && MappingsProvided && !MappingsFound)
+                return (L["Migrate.Ready.BadMappings"], MigrateField.Mappings);
+            return !IsUE5Source && !UModelFound ? (L["Migrate.Ready.NoUModel"], MigrateField.UModel) : ("", MigrateField.Editor);
+        }
+    }
+
+    public string SourceStepError => SourceDiagnostics.Any(item => item.IsError) ? "" : SourceProblem.Text;
+    public string TargetStepError => TargetDiagnostics.Any(item => item.IsError) ? "" : TargetProblem.Text;
+    public string ToolsStepError => _preflight?.Diagnostics.Any(item => item.Code is "EditorMissing" or "MappingsMissing" or "UModelMissing") == true
+        ? "" : ToolsProblem.Text;
+
+    public IReadOnlyList<MigrationDiagnosticViewModel> SourceDiagnostics => DiagnosticsFor(WorkflowStep.Source);
+    public IReadOnlyList<MigrationDiagnosticViewModel> TargetDiagnostics => DiagnosticsFor(WorkflowStep.Review);
+    public IReadOnlyList<MigrationDiagnosticViewModel> RunDiagnostics => DiagnosticsFor(WorkflowStep.Run);
+    internal WorkflowStep? FirstBlockingStep => PreflightDiagnostics.FirstOrDefault(item => item.IsError)?.Step;
+
+    private MigrationDiagnosticViewModel[] DiagnosticsFor(WorkflowStep step) =>
+        PreflightDiagnostics.Where(item => item.Step == step).ToArray();
+
     private (Readiness Level, string Text, MigrateField? Field) ReadinessDetails
     {
         get
         {
-            if (string.IsNullOrWhiteSpace(SourcePath)) return (Readiness.Blocked, L["Migrate.Ready.NoSource"], MigrateField.Source);
-            if (!Directory.Exists(SourcePath.Trim())) return (Readiness.Blocked, L["Migrate.Ready.SourceMissing"], MigrateField.Source);
-            if (string.IsNullOrWhiteSpace(TargetProjectPath)) return (Readiness.Blocked, L["Migrate.Ready.NoProject"], MigrateField.Project);
-            if (!ProjectFound) return (Readiness.Blocked, L["Migrate.Ready.ProjectMissing"], MigrateField.Project);
-            if (!DumpConversionService.IsValidDestination(DestinationPath))
-                return (Readiness.Blocked, L["Migrate.Ready.BadDestination"], MigrateField.Destination);
-            if (!EditorFound) return (Readiness.Blocked, L["Migrate.Ready.NoEditor"], MigrateField.Editor);
-            if (IsUE5Source && MappingsProvided && !MappingsFound)
-                return (Readiness.Blocked, L["Migrate.Ready.BadMappings"], MigrateField.Mappings);
-            if (!IsUE5Source && !UModelFound) return (Readiness.Blocked, L["Migrate.Ready.NoUModel"], MigrateField.UModel);
+            if (SourceProblem is ({ Length: > 0 } source, var sourceField)) return (Readiness.Blocked, source, sourceField);
+            if (TargetProblem is ({ Length: > 0 } target, var targetField)) return (Readiness.Blocked, target, targetField);
+            if (ToolsProblem is ({ Length: > 0 } tools, var toolField)) return (Readiness.Blocked, tools, toolField);
             if (_preflight?.Diagnostics.FirstOrDefault(item => item.Level == DumpConversionDiagnosticLevel.Error) is { } error)
-                return (Readiness.Blocked, DiagnosticText(error), null);
+                return (Readiness.Blocked, DiagnosticText(error), FieldForDiagnostic(error.Code));
             // Overwriting target assets is the more costly surprise, so it wins the single line;
             // missing mappings are still reported in the Tools summary.
             if (OverwriteWarningVisible) return (Readiness.Warning, OverwriteWarning, null);
@@ -213,7 +249,17 @@ public sealed partial class MigrateViewModel : ObservableObject, IDisposable
     public bool CanCancel => !_disposed && (IsBusy || IsPreviewing || IsConfirming);
     public bool HasError => !string.IsNullOrEmpty(ErrorHeadline);
     public bool HasSummary => Summary.Count > 0;
-    public bool HasOutcome => HasSummary || HasError;
+    public bool WasCancelled => OutcomeCategory == DiagnosticCategory.Cancelled;
+    public bool HasOutcome => HasSummary || HasError || WasCancelled;
+    private bool ShowsInlineFailure => HasError && !HasPendingIssue &&
+        OutcomeCategory is DiagnosticCategory.Source or DiagnosticCategory.Mappings or DiagnosticCategory.Tool;
+
+    public bool ShowRunError => HasError && !ShowsInlineFailure;
+    public string SourceFailureText => ShowsInlineFailure && OutcomeCategory == DiagnosticCategory.Source
+        ? FailureText : "";
+    public string ToolsFailureText => ShowsInlineFailure && OutcomeCategory is DiagnosticCategory.Mappings or DiagnosticCategory.Tool
+        ? FailureText : "";
+    private string FailureText => ErrorHint.Length == 0 ? ErrorHeadline : ErrorHeadline + Environment.NewLine + ErrorHint;
     public bool HasReport => File.Exists(LastReportPath);
     public bool HasWorkingDirectory => Directory.Exists(LastWorkingDirectory);
     public bool CanOpenContent => HasSummary && Directory.Exists(ContentDirectory);
@@ -258,7 +304,14 @@ public sealed partial class MigrateViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(StatusText));
                 break;
             case nameof(ErrorHeadline):
+            case nameof(ErrorHint):
+            case nameof(HasPendingIssue):
+            case nameof(OutcomeCategory):
                 OnPropertyChanged(nameof(HasError));
+                OnPropertyChanged(nameof(WasCancelled));
+                OnPropertyChanged(nameof(ShowRunError));
+                OnPropertyChanged(nameof(SourceFailureText));
+                OnPropertyChanged(nameof(ToolsFailureText));
                 OnPropertyChanged(nameof(HasOutcome));
                 break;
             case nameof(LastWorkingDirectory):
@@ -286,6 +339,9 @@ public sealed partial class MigrateViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanChooseReplaceChanged));
         OnPropertyChanged(nameof(ReadinessText));
         OnPropertyChanged(nameof(HasReadinessField));
+        OnPropertyChanged(nameof(SourceStepError));
+        OnPropertyChanged(nameof(TargetStepError));
+        OnPropertyChanged(nameof(ToolsStepError));
         OnPropertyChanged(nameof(IsReadinessBlocked));
         OnPropertyChanged(nameof(IsReadinessWarning));
         OnPropertyChanged(nameof(IsReadinessOk));
@@ -325,6 +381,12 @@ public sealed partial class MigrateViewModel : ObservableObject, IDisposable
     {
         _inputRevision++;
         _preflightCancellation?.Cancel();
+        if (ShowsInlineFailure)
+        {
+            ErrorHeadline = "";
+            ErrorHint = "";
+            OutcomeCategory = DiagnosticCategory.General;
+        }
         if (_preflight is null) return;
         _preflight = null;
         PreflightSummary.Clear();
@@ -334,6 +396,12 @@ public sealed partial class MigrateViewModel : ObservableObject, IDisposable
 
     private void NotifyPreflightState()
     {
+        OnPropertyChanged(nameof(SourceDiagnostics));
+        OnPropertyChanged(nameof(TargetDiagnostics));
+        OnPropertyChanged(nameof(RunDiagnostics));
+        OnPropertyChanged(nameof(SourceStepError));
+        OnPropertyChanged(nameof(TargetStepError));
+        OnPropertyChanged(nameof(ToolsStepError));
         OnPropertyChanged(nameof(HasPreflight));
         OnPropertyChanged(nameof(PreflightCanProceed));
         OnPropertyChanged(nameof(PreflightTitle));
@@ -453,11 +521,20 @@ public sealed partial class MigrateViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
-            if (!_disposed) PreflightNote = L["Migrate.Preflight.Cancelled"];
+            if (!_disposed && revision == _inputRevision)
+            {
+                PreflightNote = L["Migrate.Preflight.Cancelled"];
+                Log.Warn(PreflightNote, DiagnosticCategory.Cancelled);
+            }
         }
         catch (Exception e)
         {
-            if (!_disposed) PreflightNote = L.Format("Migrate.Preflight.Failed", e.Message);
+            if (!_disposed && revision == _inputRevision)
+            {
+                PreflightNote = L.Format("Migrate.Preflight.Failed", e.Message);
+                if (e is UserFacingException known) Log.Problem(known);
+                else Log.Error(e.ToString());
+            }
         }
         finally
         {
@@ -470,6 +547,27 @@ public sealed partial class MigrateViewModel : ObservableObject, IDisposable
     private static string DiagnosticText(DumpConversionDiagnostic diagnostic) => diagnostic.Detail is { } detail
         ? L.Format("Migrate.Preflight.Diagnostic." + diagnostic.Code, detail)
         : L["Migrate.Preflight.Diagnostic." + diagnostic.Code];
+
+    private static MigrateField FieldForDiagnostic(string code) => code switch
+    {
+        "SourceVersionInvalid" or "SourceMissing" or "NoImportableSource" or "SourceUnreadable" or
+            "EmptyPayloads" or "ActorXUnsupported" or "HiddenPackages" or "CookedLimitations" => MigrateField.Source,
+        "ProjectMissing" or "ProjectInvalid" or "ProjectUnreadable" or "PythonDisabled" or "PythonUnconfirmed" or
+            "TargetVersionUnknown" or "VersionCompatibilityUnverified" => MigrateField.Project,
+        "DestinationInvalid" or "Overwrite" or "ReplaceChanged" or "WorkingPathOverlap" or
+            "WorkingPathInvalid" => MigrateField.Destination,
+        "EditorMissing" => MigrateField.Editor,
+        "MappingsMissing" or "MappingsUnconfirmed" => MigrateField.Mappings,
+        "UModelMissing" => MigrateField.UModel,
+        _ => MigrateField.Plan
+    };
+
+    private static WorkflowStep StepForField(MigrateField field) => field switch
+    {
+        MigrateField.Source => WorkflowStep.Source,
+        MigrateField.Project or MigrateField.Destination => WorkflowStep.Review,
+        _ => WorkflowStep.Run
+    };
 
     private void ShowPreflight(DumpConversionPreflight plan)
     {
@@ -486,7 +584,8 @@ public sealed partial class MigrateViewModel : ObservableObject, IDisposable
             PreflightSummary.Add(new(L["Migrate.Preflight.WorkingDirectory"], plan.WorkingDirectory));
         PreflightDiagnostics.Clear();
         foreach (var diagnostic in plan.Diagnostics)
-            PreflightDiagnostics.Add(new(DiagnosticText(diagnostic), diagnostic.Level == DumpConversionDiagnosticLevel.Error));
+            PreflightDiagnostics.Add(new(DiagnosticText(diagnostic), diagnostic.Level == DumpConversionDiagnosticLevel.Error,
+                StepForField(FieldForDiagnostic(diagnostic.Code))) { Category = diagnostic.Category });
         NotifyPreflightState();
     }
 
@@ -587,8 +686,9 @@ public sealed partial class MigrateViewModel : ObservableObject, IDisposable
 
             LastWorkingDirectory = summary.WorkingDirectory;
             LastReportPath = summary.ErrorReportPath ?? "";
-            ShowSummary(summary);
             var unavailable = summary.FailedFiles + summary.SkippedFiles;
+            OutcomeCategory = unavailable > 0 ? DiagnosticCategory.File : DiagnosticCategory.General;
+            ShowSummary(summary);
             if (unavailable > 0)
                 Notify("Notification.Migrate.Errors.Title",
                     L.Format("Notification.Migrate.Errors.Body", summary.ImportedFiles, unavailable),
@@ -597,20 +697,23 @@ public sealed partial class MigrateViewModel : ObservableObject, IDisposable
                 Notify("Notification.Migrate.Done.Title",
                     L.Format("Notification.Migrate.Done.Body", summary.ImportedFiles));
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException error) when (cancellation.IsCancellationRequested || error.CancellationToken == cancellation.Token)
         {
             if (_disposed) return;
-            SummaryTitle = "";
-            ErrorHeadline = L["Migrate.Stage.Cancelled"];
+            ErrorHeadline = "";
             ErrorHint = "";
+            HasPendingIssue = false;
+            OutcomeCategory = DiagnosticCategory.Cancelled;
+            Log.Warn(L["Migrate.Stage.Cancelled"], DiagnosticCategory.Cancelled);
             Notify("Notification.Migrate.Cancelled.Title", L["Notification.Migrate.Cancelled.Body"]);
         }
         catch (UserFacingException u)
         {
             if (_disposed) return;
-            ErrorHeadline = u.Headline;
+            OutcomeCategory = u.Category;
             ErrorHint = u.Hint ?? "";
-            Log.Problem(u.Headline, u.Hint);
+            ErrorHeadline = u.Headline;
+            Log.Problem(u);
             Notify("Notification.Migrate.Failed.Title", ErrorNotificationText(), AppNotificationSeverity.Error);
         }
         catch (Exception e)
@@ -649,9 +752,11 @@ public sealed partial class MigrateViewModel : ObservableObject, IDisposable
                 return;
             }
             _decision = decision;
-            ErrorHeadline = issue.Headline;
-            ErrorHint = $"{issue.SourceFile}{Environment.NewLine}{issue.Details}";
             HasPendingIssue = true;
+            OutcomeCategory = issue.Category;
+            ErrorHint = $"{issue.SourceFile}{Environment.NewLine}{issue.Details}";
+            ErrorHeadline = issue.Headline;
+            Log.Warn($"{issue.SourceFile}: {issue.Headline}", issue.Category);
             Stage = L["Migrate.Error.Waiting"];
             Notify("Notification.Migrate.Attention.Title", issue.Headline,
                 AppNotificationSeverity.Warning);
@@ -666,9 +771,10 @@ public sealed partial class MigrateViewModel : ObservableObject, IDisposable
     {
         var decision = _decision;
         _decision = null;
-        HasPendingIssue = false;
         ErrorHeadline = "";
         ErrorHint = "";
+        HasPendingIssue = false;
+        OutcomeCategory = DiagnosticCategory.General;
         Stage = L["Migrate.Error.Continuing"];
         decision?.TrySetResult(true);
     }
@@ -711,6 +817,7 @@ public sealed partial class MigrateViewModel : ObservableObject, IDisposable
         LastWorkingDirectory = LastReportPath = "";
         ErrorHeadline = "";
         ErrorHint = "";
+        OutcomeCategory = DiagnosticCategory.General;
         SummaryTitle = "";
         OutcomeWarning = false;
         Summary.Clear();

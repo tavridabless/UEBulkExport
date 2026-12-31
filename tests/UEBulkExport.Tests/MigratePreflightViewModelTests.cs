@@ -123,6 +123,55 @@ public sealed class MigratePreflightViewModelTests
     }
 
     [Fact]
+    public async Task Preflight_displays_each_problem_at_its_step_and_clears_the_old_diagnostics()
+    {
+        using var temp = new TempDir();
+        using var vm = new MigrateViewModel(Settings(temp), (_, _) => Task.FromResult(Plan(
+            new(DumpConversionDiagnosticLevel.Warning, "EmptyPayloads", "2"),
+            new(DumpConversionDiagnosticLevel.Error, "NoImportableSource"),
+            new(DumpConversionDiagnosticLevel.Error, "PythonDisabled"),
+            new(DumpConversionDiagnosticLevel.Error, "EditorMissing"))));
+
+        await vm.PreviewCommand.ExecuteAsync(null);
+
+        Assert.Equal(WorkflowStep.Source, vm.FirstBlockingStep);
+        Assert.Contains(vm.SourceDiagnostics, item => !item.IsError);
+        Assert.Contains(vm.SourceDiagnostics, item => item.IsError);
+        Assert.True(Assert.Single(vm.TargetDiagnostics).IsError);
+        var tool = Assert.Single(vm.RunDiagnostics);
+        Assert.True(tool.IsError);
+        Assert.Equal(DiagnosticCategory.Tool, tool.Category);
+        Assert.Contains(vm.SourceDiagnostics, item => item.Category == DiagnosticCategory.Source);
+        Assert.False(vm.CanStart);
+
+        vm.SourcePath = "";
+        vm.TargetProjectPath = "";
+        vm.UnrealEditorPath = "";
+
+        Assert.Empty(vm.SourceDiagnostics);
+        Assert.Empty(vm.TargetDiagnostics);
+        Assert.Empty(vm.RunDiagnostics);
+        Assert.NotEmpty(vm.SourceStepError);
+        Assert.NotEmpty(vm.TargetStepError);
+        Assert.NotEmpty(vm.ToolsStepError);
+    }
+
+    [Fact]
+    public async Task Missing_optional_mappings_are_classified_without_blocking_a_plan()
+    {
+        using var temp = new TempDir();
+        using var vm = new MigrateViewModel(Settings(temp), (_, _) => Task.FromResult(Plan(
+            new DumpConversionDiagnostic(DumpConversionDiagnosticLevel.Warning, "MappingsUnconfirmed"))));
+
+        await vm.PreviewCommand.ExecuteAsync(null);
+
+        var diagnostic = Assert.Single(vm.RunDiagnostics);
+        Assert.Equal(DiagnosticCategory.Mappings, diagnostic.Category);
+        Assert.False(diagnostic.IsError);
+        Assert.True(vm.CanStart);
+    }
+
+    [Fact]
     public async Task Confirmation_reserves_the_request_and_changed_inputs_do_not_start_a_different_migration()
     {
         using var temp = new TempDir();

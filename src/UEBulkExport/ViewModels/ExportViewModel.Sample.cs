@@ -66,12 +66,14 @@ public sealed partial class ExportViewModel
             var result = await _service.SampleAsync(options, request);
             if (!_disposed) _sampleResult = result;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (State == RunState.Cancelling)
         {
+            Log.Warn("Sample cancelled before the report was written.", DiagnosticCategory.Cancelled);
             if (!_disposed) SampleError = L["Export.Sample.CancelledBeforeReport"];
         }
         catch (UserFacingException e)
         {
+            Log.Problem(e);
             if (!_disposed) SampleError = e.Hint is { Length: > 0 } ? e.Headline + Environment.NewLine + e.Hint : e.Headline;
         }
         catch (Exception e)

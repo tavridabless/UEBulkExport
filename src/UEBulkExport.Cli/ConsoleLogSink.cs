@@ -23,7 +23,7 @@ public sealed class ConsoleLogSink(bool diagnosticsToStderr = false) : ILogSink
 
                 case LogLevel.Problem:
                     Console.WriteLine();
-                    WriteColoured(entry.Message, ConsoleColor.Red);
+                    WriteColoured(entry.DisplayMessage, ConsoleColor.Red);
                     if (!string.IsNullOrEmpty(entry.Detail)) WriteColoured(entry.Detail, ConsoleColor.Gray);
                     Console.WriteLine();
                     break;

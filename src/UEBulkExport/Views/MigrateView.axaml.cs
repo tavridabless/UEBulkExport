@@ -37,6 +37,7 @@ public sealed partial class MigrateView : UserControl
             MigrateField.Editor => EditorBox,
             MigrateField.Mappings => MappingsBox,
             MigrateField.UModel => UModelBox,
+            MigrateField.Plan => RunStepCard,
             _ => SourcePathBox
         };
         Dispatcher.UIThread.Post(() =>
@@ -55,10 +56,19 @@ public sealed partial class MigrateView : UserControl
         switch (e.PropertyName)
         {
             case nameof(MigrateViewModel.HasPreflight) when _viewModel.HasPreflight:
-                Dispatcher.UIThread.Post(() => PreflightCard.BringIntoView(), DispatcherPriority.Background);
+                var card = _viewModel.FirstBlockingStep switch
+                {
+                    WorkflowStep.Source => SourceStepCard,
+                    WorkflowStep.Review => TargetStepCard,
+                    WorkflowStep.Run => RunStepCard,
+                    _ => PreflightCard
+                };
+                Dispatcher.UIThread.Post(() => card.BringIntoView(), DispatcherPriority.Background);
                 break;
             case nameof(MigrateViewModel.HasOutcome) when _viewModel.HasOutcome:
-                Dispatcher.UIThread.Post(() => OutcomeCard.BringIntoView(), DispatcherPriority.Background);
+                Control target = _viewModel.SourceFailureText.Length > 0 ? SourceStepCard
+                    : _viewModel.ToolsFailureText.Length > 0 ? RunStepCard : OutcomeCard;
+                Dispatcher.UIThread.Post(() => target.BringIntoView(), DispatcherPriority.Background);
                 break;
         }
     }

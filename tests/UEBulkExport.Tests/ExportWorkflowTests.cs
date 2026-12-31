@@ -101,15 +101,21 @@ public sealed class ExportWorkflowTests
     }
 
     [Fact]
-    public void Changing_source_invalidates_both_browser_rows_and_export_selection()
+    public async Task Changing_source_invalidates_both_browser_rows_and_export_selection()
     {
         using var fixture = new Fixture();
+        using var source = new TempDir();
+        source.File("fixture.pak");
         using var vm = fixture.Create();
-        using var browser = new BrowserViewModel();
-        vm.SourceChanged += browser.Clear;
-        browser.Load(new ScanResult(vm.PaksPath, [], [new SyntheticGameFile("Root/one.bin")]));
+        using var browser = new BrowserViewModel { Export = vm };
+        vm.PaksPath = source.Path;
+        var scan = vm.AutoScanAsync();
+        await fixture.Backend.ScanStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        fixture.Backend.CompleteScan(source.Path, new SyntheticGameFile("Root/one.bin"));
+        await scan;
+
         browser.Rows[0].IsChecked = true;
-        browser.ExportReviewRequested += vm.SetSelection;
+        browser.ExportReviewRequested += paths => Assert.True(vm.PrepareBrowserExport(paths));
         browser.ReviewExportCommand.Execute(null);
         Assert.True(vm.HasSelection);
         Assert.Contains("--paths-file", vm.CommandLine);
@@ -123,6 +129,50 @@ public sealed class ExportWorkflowTests
         Assert.False(browser.HasData);
         Assert.False(browser.HasSelection);
         Assert.Empty(browser.Rows);
+    }
+
+    [Fact]
+    public async Task Export_routes_mapping_and_tool_failures_to_review_and_clears_them_after_edits()
+    {
+        using var fixture = new Fixture();
+        using var source = new TempDir();
+        source.File("fixture.pak");
+        using var vm = fixture.Create();
+        vm.PaksPath = source.Path;
+
+        var scan = vm.AutoScanAsync();
+        await fixture.Backend.ScanStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        fixture.Backend.FailScan(new UserFacingException(DiagnosticCategory.Mappings, "mapping fixture failure"));
+        await scan;
+
+        Assert.Equal(DiagnosticCategory.Mappings, vm.ScanCategory);
+        Assert.Equal("mapping fixture failure", vm.ReviewFailureText);
+        Assert.DoesNotContain("mapping fixture failure", vm.SourceScanText);
+        vm.UsmapPath = source.File("replacement.usmap");
+        Assert.Empty(vm.ReviewFailureText);
+
+        var export = vm.StartCommand.ExecuteAsync(null);
+        fixture.Backend.Fail(new UserFacingException(DiagnosticCategory.Tool, "tool fixture failure", "replacement hint"));
+        await export;
+
+        Assert.Equal(DiagnosticCategory.Tool, vm.OutcomeCategory);
+        Assert.False(vm.ShowRunError);
+        Assert.Contains("replacement hint", vm.ReviewFailureText);
+        vm.FFmpegPath = source.File("replacement.exe");
+        Assert.Empty(vm.ReviewFailureText);
+    }
+
+    [Fact]
+    public async Task Unrequested_cancellation_exception_is_not_a_user_cancellation()
+    {
+        using var fixture = new Fixture();
+        using var vm = fixture.Create();
+        var export = vm.StartCommand.ExecuteAsync(null);
+        fixture.Backend.Fail(new OperationCanceledException("Unrequested cancellation"));
+        await export;
+
+        Assert.Equal(RunState.Failed, vm.State);
+        Assert.Equal(DiagnosticCategory.General, vm.OutcomeCategory);
     }
 
     [Fact]
@@ -142,9 +192,124 @@ public sealed class ExportWorkflowTests
 
         Assert.Equal(RunState.Idle, vm.State);
         Assert.Equal(ScanPhase.Cancelled, vm.ScanPhase);
+        Assert.Equal(DiagnosticCategory.Cancelled, vm.ScanCategory);
         Assert.True(vm.CanRescan);
         Assert.True(vm.RescanCommand.CanExecute(null));
         Assert.Empty(vm.ScanError);
+    }
+
+    [Fact]
+    public async Task Changing_source_during_scan_cancels_the_old_scan_and_discards_its_late_result()
+    {
+        using var fixture = new Fixture();
+        using var firstSource = new TempDir();
+        using var secondSource = new TempDir();
+        firstSource.File("first.pak");
+        secondSource.File("second.pak");
+        using var export = fixture.Create();
+        using var browser = new BrowserViewModel { Export = export };
+        using var blueprint = new BlueprintViewModel(export);
+        using var manualBlueprint = new BlueprintViewModel(export) { PaksPath = "explicit-source" };
+        fixture.Backend.IgnoreScanCancellation = true;
+        export.PaksPath = firstSource.Path;
+
+        var firstScan = export.AutoScanAsync();
+        await fixture.Backend.ScanStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        export.PaksPath = secondSource.Path;
+        fixture.Backend.CompleteScan(firstSource.Path, new SyntheticGameFile("Old/first.bin"));
+        await firstScan;
+
+        Assert.Equal(1, fixture.Backend.CancelCount);
+        Assert.False(export.HasCurrentIndex);
+        Assert.Equal(0, export.EntryCount);
+        Assert.Empty(browser.Rows);
+        Assert.Empty(blueprint.PaksPath);
+
+        fixture.Backend.ScanStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondScan = export.AutoScanAsync();
+        await fixture.Backend.ScanStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(blueprint.CanAnalyze);
+        Assert.NotEmpty(blueprint.SourceScanStatus);
+        Assert.Equal(export.ScanText, blueprint.SourceScanStatus);
+        Assert.Empty(manualBlueprint.SourceScanStatus);
+        fixture.Backend.CompleteScan(secondSource.Path, new SyntheticGameFile("New/second.bin"));
+        await secondScan;
+
+        Assert.True(export.HasCurrentIndex);
+        Assert.True(browser.HasCurrentData);
+        Assert.Equal("New/second.bin", Assert.Single(browser.Rows).Path);
+        Assert.Equal(secondSource.Path, blueprint.PaksPath);
+        Assert.Equal(export.SelectedGame, blueprint.Game);
+        Assert.True(blueprint.CanAnalyze);
+        Assert.Empty(blueprint.SourceScanStatus);
+        Assert.Equal("explicit-source", manualBlueprint.PaksPath);
+    }
+
+    [Fact]
+    public async Task Clearing_source_during_scan_ignores_a_late_error_from_the_old_source()
+    {
+        using var fixture = new Fixture();
+        using var source = new TempDir();
+        source.File("fixture.pak");
+        using var export = fixture.Create();
+        using var browser = new BrowserViewModel { Export = export };
+        using var blueprint = new BlueprintViewModel(export);
+        fixture.Backend.IgnoreScanCancellation = true;
+        export.PaksPath = source.Path;
+
+        var scan = export.AutoScanAsync();
+        await fixture.Backend.ScanStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        export.PaksPath = "";
+        fixture.Backend.FailScan(new UserFacingException("Old source failed."));
+        await scan;
+
+        Assert.Equal(1, fixture.Backend.CancelCount);
+        Assert.Equal(RunState.Idle, export.State);
+        Assert.Equal(ScanPhase.None, export.ScanPhase);
+        Assert.Empty(export.ScanError);
+        Assert.False(browser.HasCurrentData);
+        Assert.False(blueprint.CanUseExport);
+    }
+
+    [Fact]
+    public async Task Blueprint_follows_a_new_source_until_its_profile_is_edited_or_explicitly_copied()
+    {
+        using var fixture = new Fixture();
+        using var firstSource = new TempDir();
+        using var secondSource = new TempDir();
+        firstSource.File("first.pak");
+        secondSource.File("second.pak");
+        using var export = fixture.Create();
+        using var follow = new BlueprintViewModel(export);
+        using var manual = new BlueprintViewModel(export);
+        using var snapshot = new BlueprintViewModel(export);
+
+        async Task ScanAsync(TempDir source, string path)
+        {
+            export.PaksPath = source.Path;
+            fixture.Backend.ScanStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var scan = export.AutoScanAsync();
+            await fixture.Backend.ScanStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            fixture.Backend.CompleteScan(source.Path, new SyntheticGameFile(path));
+            await scan;
+        }
+
+        await ScanAsync(firstSource, "First/BP_Example.uasset");
+        Assert.Equal(firstSource.Path, follow.PaksPath);
+        export.SetSelection(new HashSet<string> { "First/BP_Example.uasset" });
+
+        manual.UsmapPath = "manual.usmap";
+        snapshot.UseExportSource();
+        Assert.Equal("First/BP_Example.uasset", snapshot.PackagePath);
+        Assert.Empty(follow.PackagePath);
+
+        await ScanAsync(secondSource, "Second/Other.uasset");
+        Assert.Equal(secondSource.Path, follow.PaksPath);
+        Assert.Empty(follow.PackagePath);
+        Assert.Equal(firstSource.Path, manual.PaksPath);
+        Assert.Equal("manual.usmap", manual.UsmapPath);
+        Assert.Equal(firstSource.Path, snapshot.PaksPath);
+        Assert.Equal("First/BP_Example.uasset", snapshot.PackagePath);
     }
 
     [Fact]
@@ -155,8 +320,6 @@ public sealed class ExportWorkflowTests
         source.File("fixture.pak");
         using var vm = fixture.Create();
         using var browser = new BrowserViewModel { Export = vm };
-        vm.SourceChanged += browser.Clear;
-        vm.Scanned += browser.Load;
         var handoffs = 0;
         browser.ExportReviewRequested += paths =>
         {
@@ -174,7 +337,7 @@ public sealed class ExportWorkflowTests
         browser.ReviewExportCommand.Execute(null);
         Assert.Equal("Root/first.bin", Assert.Single(vm.SelectedPaths!));
 
-        vm.AesText = "synthetic input";
+        vm.AesText = new string('1', 64);
         Assert.False(browser.CanReviewExport);
         Assert.True(vm.HasStaleBrowserSelection);
         Assert.False(vm.CanStart);
@@ -202,6 +365,55 @@ public sealed class ExportWorkflowTests
         Assert.Equal(2, handoffs);
         Assert.True(vm.CanStart);
         Assert.Equal(0, fixture.Backend.RunCount);
+    }
+
+    [Fact]
+    public void Export_shows_input_errors_in_all_three_steps_and_clears_them_when_corrected()
+    {
+        using var fixture = new Fixture();
+        using var paths = new TempDir();
+        using var vm = fixture.Create();
+        vm.AesText = "invalid";
+        vm.SetSelection(new HashSet<string>());
+        vm.OutputPath = paths.File("file-instead-of-folder");
+
+        Assert.NotEmpty(vm.SourceStepError);
+        Assert.NotEmpty(vm.ResultStepError);
+        Assert.NotEmpty(vm.OutputStepError);
+        Assert.False(vm.CanStart);
+
+        vm.OutputPath = Path.Combine(vm.OutputPath, "child");
+        Assert.NotEmpty(vm.OutputStepError);
+        if (OperatingSystem.IsWindows())
+        {
+            vm.OutputPath = Path.Combine(paths.Path, "bad|name");
+            Assert.NotEmpty(vm.OutputStepError);
+        }
+
+        vm.AesText = new string('1', 64);
+        vm.ClearSelectionCommand.Execute(null);
+        vm.OutputPath = paths.Dir("output");
+
+        Assert.Empty(vm.SourceStepError);
+        Assert.Empty(vm.ResultStepError);
+        Assert.Empty(vm.OutputStepError);
+        Assert.True(vm.CanStart);
+
+        vm.UsmapPath = Path.Combine(paths.Path, "missing.usmap");
+        Assert.True(vm.ShowMappings);
+        Assert.True(vm.MappingsPathInvalid);
+        Assert.False(vm.CanStart);
+        vm.UsmapPath = "";
+        vm.IncludeRegex = "[";
+        Assert.NotEmpty(vm.AdvancedStepError);
+        Assert.False(vm.CanStart);
+        vm.IncludeRegex = "";
+        vm.FFmpegPath = Path.Combine(paths.Path, "missing-ffmpeg");
+        Assert.NotEmpty(vm.AdvancedStepError);
+        Assert.False(vm.CanStart);
+        vm.FFmpegPath = "";
+        Assert.Empty(vm.AdvancedStepError);
+        Assert.True(vm.CanStart);
     }
 
     [Fact]
@@ -247,28 +459,33 @@ public sealed class ExportWorkflowTests
     [Fact]
     public async Task Shared_tool_paths_are_live_until_an_export_captures_its_effective_options()
     {
-        var settings = new AppSettings { RememberPaths = false, FFmpegPath = "shared-first.exe" };
+        using var toolFiles = new TempDir();
+        var firstPath = toolFiles.File("shared-first.exe");
+        var secondPath = toolFiles.File("shared-second.exe");
+        var thirdPath = toolFiles.File("shared-third.exe");
+        var localPath = toolFiles.File("local.exe");
+        var settings = new AppSettings { RememberPaths = false, FFmpegPath = firstPath };
         using var fixture = new Fixture();
         using var vm = fixture.Create(settings: settings);
         Assert.Empty(vm.FFmpegPath);
-        Assert.Equal("shared-first.exe", vm.ToOptions().FFmpegPath);
+        Assert.Equal(firstPath, vm.ToOptions().FFmpegPath);
 
-        settings.FFmpegPath = "shared-second.exe";
+        settings.FFmpegPath = secondPath;
         vm.RefreshToolDefaults();
         Assert.Contains("shared-second.exe", vm.CommandLine);
-        vm.FFmpegPath = "local.exe";
-        Assert.Equal("local.exe", vm.ToOptions().FFmpegPath);
+        vm.FFmpegPath = localPath;
+        Assert.Equal(localPath, vm.ToOptions().FFmpegPath);
         vm.FFmpegPath = "";
         var first = vm.StartCommand.ExecuteAsync(null);
-        Assert.Equal("shared-second.exe", fixture.Backend.Options!.FFmpegPath);
-        settings.FFmpegPath = "shared-third.exe";
+        Assert.Equal(secondPath, fixture.Backend.Options!.FFmpegPath);
+        settings.FFmpegPath = thirdPath;
         vm.RefreshToolDefaults();
-        Assert.Equal("shared-third.exe", vm.ToOptions().FFmpegPath);
+        Assert.Equal(thirdPath, vm.ToOptions().FFmpegPath);
         vm.CancelCommand.Execute(null);
         await first;
 
         var resumed = vm.ContinuePreviousCommand.ExecuteAsync(null);
-        Assert.Equal("shared-second.exe", fixture.Backend.Options!.FFmpegPath);
+        Assert.Equal(secondPath, fixture.Backend.Options!.FFmpegPath);
         fixture.Backend.Complete(cancelled: false);
         await resumed;
     }
@@ -414,11 +631,11 @@ public sealed class ExportWorkflowTests
         await first;
         Directory.CreateDirectory(fixture.Root);
         var blockedOutput = Path.Combine(fixture.Root, "existing-file");
-        File.WriteAllText(blockedOutput, "fixture");
         vm.OutputPath = blockedOutput;
         vm.Threads = 3;
         vm.SetSelection(new HashSet<string> { "Root/new-job.bin" });
         var rejected = vm.StartCommand.ExecuteAsync(null);
+        File.WriteAllText(blockedOutput, "fixture");
         fixture.Backend.Fail(new IOException("Destination is not a directory."));
         await rejected;
         Assert.Equal(RunState.Failed, vm.State);
@@ -511,6 +728,7 @@ public sealed class ExportWorkflowTests
         public Options? SampleOptions { get; private set; }
         public AssetSampleRequest? SampleRequest { get; private set; }
         public int CancelCount { get; private set; }
+        public bool IgnoreScanCancellation { get; set; }
         public int RunCount { get; private set; }
         public TaskCompletionSource ScanStarted { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<ScanResult> ScanAsync(Options options)
@@ -521,6 +739,7 @@ public sealed class ExportWorkflowTests
         }
         public void CompleteScan(string source, params GameFile[] files) =>
             _scanCompletion!.TrySetResult(new ScanResult(source, [], files));
+        public void FailScan(Exception error) => _scanCompletion!.TrySetException(error);
         public Task<ExportPlan> DryRunAsync(Options options)
         {
             PlanOptions = options;
@@ -551,7 +770,7 @@ public sealed class ExportWorkflowTests
         public void Cancel()
         {
             CancelCount++;
-            _scanCompletion?.TrySetCanceled();
+            if (!IgnoreScanCancellation) _scanCompletion?.TrySetCanceled();
             if (_completion is { Task.IsCompleted: false }) Complete(cancelled: true);
         }
     }
